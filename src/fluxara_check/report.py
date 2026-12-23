@@ -245,6 +245,11 @@ def fetch_part(run_dir, record, site_id):
                 f"  * A dark patch of {count_text(int(row['moved_patch_pixels']), 'pixel')} near the site where band 11"
                 " changed too, as ground and shadow make it and methane does not. Not counted."
             )
+        if row["cloudy_reference_days"]:
+            lines.append(
+                f"  * Earlier passes not used because cloud or shadow would have left too little clear ground:"
+                f" {row['cloudy_reference_days'].replace(';', ', ')}."
+            )
         earlier = row["reference_days"].replace(";", ", ") if row["reference_days"] else ""
         for number, day in ((row["hot_pixels_target"], row["sensed_at"][:10]), (row["hot_pixels_reference"], earlier)):
             if number and int(number):

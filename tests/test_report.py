@@ -432,3 +432,17 @@ def test_a_dark_patch_where_band_11_changed_too_is_named_and_not_counted(tmp_pat
     assert text.count("where band 11 changed too") == 1
     assert "Cloud, shadow and 100 m around them are left out." in text
     assert "Both sites were used to set the limits, so" in text
+
+
+def test_an_earlier_pass_passed_over_for_cloud_is_named(tmp_path):
+    # The real case of 8 Nov 2022 at Casa Grande, whose earlier pass of 3 Nov was 42 percent cloud.
+    runs = tmp_path / "runs"
+    make_emit(runs, "20261223T193628Z")
+    rows = copy.deepcopy(SQUARES)
+    rows[0]["cloudy_reference_days"] = "2025-09-18"
+    make_fetch(runs, "20261223T192834Z", rows=rows)
+    text, _ = write(runs)
+    assert (
+        "  * Earlier passes not used because cloud or shadow would have left too little clear ground: 2025-09-18."
+    ) in text
+    assert text.count("Earlier passes not used") == 1

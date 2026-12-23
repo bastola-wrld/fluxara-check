@@ -234,6 +234,12 @@ def compare(target, references, site_row, site_col):
     return facts
 
 
+def clear_ground(scl):
+    """The pixels of a square the comparison can use: ground classes, at least CLOUD_GAP pixels from cloud or shadow."""
+    scl = numpy.asarray(scl)
+    return numpy.isin(scl, KEEP) & ~grow(numpy.isin(scl, CLOUDY), CLOUD_GAP)
+
+
 def b11_middle(b11_change, group):
     """The middle value of the change of band 11 under the pixels of a patch."""
     return float(numpy.median([b11_change[row, col] for row, col in group]))

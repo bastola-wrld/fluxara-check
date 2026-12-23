@@ -3,7 +3,7 @@
 One line for each choice. A decision is changed by adding a new line, never by editing an
 old one.
 
-D-001 to D-055 were proposed by Claude on 23 December 2026. Committing this file means the
+D-001 to D-056 were proposed by Claude on 23 December 2026. Committing this file means the
 owner accepts them. Strike any he does not accept before the first commit.
 
 | No | Date | Decision | Why |
@@ -63,3 +63,4 @@ owner accepts them. Strike any he does not accept before the first commit.
 | D-053 | 2026-12-23 | A run that starts in the same second as an earlier run gets -2, -3 and so on after the time in its folder name, up to 99 runs in one second | On 23 December 2026 an emit run for a period before EMIT's record took under a second, and the report started after it in the same second stopped with FileExistsError. Such names still sort after the earlier run and before runs of a later second, so the newest run is still found first |
 | D-054 | 2026-12-23 | A dark patch counts only where band 11 under it, as its middle value, moved by no more than 1 times the noise of band 11. A patch that fails this is named in moved_patch_pixels and not counted | At the Stanford site of 2022 near Casa Grande, where the limits of D-051 were not set, 3 of 22 compared passes had a dark patch near the site, two of them before any release. Band 11 under them moved by 1.16, 1.43 and 1.44 times its noise; under the release of 7.36 t/h of 19 October 2021 at Ehrenberg it moved by 0.35 times. Methane darkens band 12 only |
 | D-055 | 2026-12-23 | Pixels within 5 pixels (100 m) of cloud shadow, medium or high cloud or thin cirrus, on the pass or any of its earlier passes, are left out of the comparison | On 3 November 2022 at Casa Grande a dark patch of 99 pixels lay along the edge of a cloud shadow, 57 percent of it within 100 m of pixels ESA classed as cloud or shadow. ESA's scene classes miss the edges |
+| D-056 | 2026-12-23 | An earlier pass is passed over as a reference when, together with the pass and the references already taken, less than half the square would be clear ground 100 m from cloud or shadow. The next older pass is tried, up to the 6 tries of D-034, and the table names the ones passed over in cloudy_reference_days. A pass too cloudy itself keeps its references and is not compared, as before | On 23 December 2026 at Casa Grande the pass of 3 November 2022 was 42 percent cloud or shadow. As an earlier pass of the clear passes of 8, 13 and 18 November it left them 36.9 percent clear ground after D-055, so they were not compared |

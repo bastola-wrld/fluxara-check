@@ -177,6 +177,7 @@ SQUARE_COLUMNS = [
     "reference_scl_file",
     "references",
     "reference_days",
+    "cloudy_reference_days",
     "comparison",
     "kept_pct",
     "noise",
@@ -199,6 +200,11 @@ JUDGED = ("l2a_product_id", "scl_file", "verdict", "clear_pct", "cloud_pct", "wa
 # At most this many earlier images of the same tile and orbit are judged when looking for a
 # reference. Judging costs a small scene class file of about 37 kB each.
 MOST_REFERENCE_TRIES = 6
+# An earlier pass is passed over as a reference when, with it, less than mbmp.FEWEST_KEPT of the
+# square would be clear ground, 100 m from cloud or shadow, in the pass and all its references
+# (D-056). On 23 Dec 2026 at Casa Grande the pass of 3 Nov 2022 was 42 percent cloud or shadow,
+# and as a reference it left only 36.9 percent clear ground for the clear passes of 8, 13 and
+# 18 Nov, which were then not compared.
 # A pass is compared with the middle value of up to this many usable earlier passes of the same
 # tile and orbit (D-052). On 23 Dec 2026, over the Stanford test site, the newest earlier pass of
 # 29 Oct 2021 was 19 Oct, the day of the release of 7.36 t/h: against it alone the old plume
@@ -635,6 +641,7 @@ def compare_one(http, copernicus, site, image, row, images, known, square_dir, r
     """
     Compare a usable square with the middle value of up to MEDIAN_OF usable earlier squares of
     the same tile and orbit, the newest first. The reference columns name the newest of them.
+    An earlier square that would leave too little clear ground is passed over and named.
     """
     row["comparison"] = "not compared"
     if row["verdict"] not in ("usable",):
@@ -644,14 +651,27 @@ def compare_one(http, copernicus, site, image, row, images, known, square_dir, r
     if not candidates:
         row["compare_problem"] = "no earlier image of the same tile and orbit in the period"
         return
-    chosen = []
+    try:
+        clear = mbmp.clear_ground(read_square(square_dir, row)[0]["scl"])
+    except rasterio.errors.RasterioError as error:
+        row["compare_problem"] = f"{type(error).__name__}: {error}"[:300]
+        return
+    choosy = clear.mean() >= mbmp.FEWEST_KEPT  # a pass too cloudy itself is compared as it is, and says so
+    chosen, cloudy = [], []
     for tries, other in enumerate(candidates, start=1):
         found = reference_row(http, copernicus, site, other, known, square_dir, raw_dir)
-        if found["verdict"] == "usable" and not found["problem"]:
-            chosen.append(found)
-            if len(chosen) == MEDIAN_OF:
-                break
+        if found["verdict"] not in ("usable",) or found["problem"]:
+            continue
+        both = clear & mbmp.clear_ground(read_square(square_dir, found)[0]["scl"])
+        if choosy and both.mean() < mbmp.FEWEST_KEPT:
+            cloudy.append(f"{found['sensed_at']:%Y-%m-%d}")
+            continue
+        clear = both
+        chosen.append(found)
+        if len(chosen) == MEDIAN_OF:
+            break
     row["reference_tries"] = tries
+    row["cloudy_reference_days"] = ";".join(cloudy) or None
     if not chosen:
         row["compare_problem"] = f"none of the {count_text(tries, 'earlier image')} of the same tile and orbit is usable"
         return
@@ -710,6 +730,8 @@ def compare_lines(rows):
         lines.append(text)
         if row["moved_patch_pixels"]:
             lines.append(f"      a dark patch of {row['moved_patch_pixels']} pixels where band 11 changed too, not counted")
+        if row["cloudy_reference_days"]:
+            lines.append(f"      passed over as too cloudy: {row['cloudy_reference_days'].replace(';', ', ')}")
         earlier = "the earlier passes" if (row["references"] or 1) > 1 else "the earlier pass"
         hot = [(row["hot_pixels_target"] or 0, "this pass"), (row["hot_pixels_reference"] or 0, earlier)]
         hot = [f"{count_text(number, 'hot spot pixel')} on {which}" for number, which in hot if number]
