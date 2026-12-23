@@ -100,6 +100,8 @@ def fetch_problem(run_dir, record, site_id, site):
         return "made by code older than step 9, whose limits missed a known release of 7.36 t/h"
     if "b11_patch_noises" not in settings:
         return "made by code older than step 10, whose limits counted false patches at a second test site"
+    if "cloudy_references_passed_over" not in settings:
+        return "made by code older than D-056, which let one cloudy earlier pass stop clear passes being compared"
     problem = code_problem(record) or table_problem(run_dir, tables)
     if problem:
         return problem
@@ -244,6 +246,11 @@ def fetch_part(run_dir, record, site_id):
             lines.append(
                 f"  * A dark patch of {count_text(int(row['moved_patch_pixels']), 'pixel')} near the site where band 11"
                 " changed too, as ground and shadow make it and methane does not. Not counted."
+            )
+        if row["cloudy_reference_days"]:
+            lines.append(
+                f"  * Earlier passes not used because cloud or shadow would have left too little clear ground:"
+                f" {row['cloudy_reference_days'].replace(';', ', ')}."
             )
         earlier = row["reference_days"].replace(";", ", ") if row["reference_days"] else ""
         for number, day in ((row["hot_pixels_target"], row["sensed_at"][:10]), (row["hot_pixels_reference"], earlier)):

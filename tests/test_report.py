@@ -92,7 +92,7 @@ FETCH_SETTINGS = {
     "fewest_kept": 0.5, "hot_factor": 2.0, "hot_grow_pixels": 5, "hot_ratio": 1.0,
     "judged_from": "Level-2A scene classes (SCL) in the middle of the square", "judged_pixels": 50, "kept_classes": [2, 4, 5, 7],
     "logins": 1, "median_of": 3, "most_images_per_site": 5, "most_reference_tries": 6, "near_m": 500.0, "newest_pass_only": True,
-    "b11_patch_noises": 1.0, "cloud_classes": [3, 8, 9, 10], "cloud_gap_pixels": 5,
+    "b11_patch_noises": 1.0, "cloud_classes": [3, 8, 9, 10], "cloud_gap_pixels": 5, "cloudy_references_passed_over": True,
     "retries": 0, "smallest_patch_pixels": 30, "square_pixels": 200, "water_limit": 0.5,
 }
 
@@ -261,6 +261,8 @@ def test_the_newest_usable_runs_are_taken_and_every_newer_one_passed_over_is_nam
     make_fetch(runs, "20261223T200350Z", settings=dict(step_8, dark_sigmas=3.0, near_m=1000.0))
     step_9 = {key: value for key, value in FETCH_SETTINGS.items() if key not in ("b11_patch_noises",)}
     make_fetch(runs, "20261223T200355Z", settings=step_9)
+    step_10 = {key: value for key, value in FETCH_SETTINGS.items() if key not in ("cloudy_references_passed_over",)}
+    make_fetch(runs, "20261223T200358Z", settings=step_10)  # the run of d030475, whose table has no cloudy_reference_days
     edited = make_fetch(runs, "20261223T200400Z")
     with (edited / "s2_squares.csv").open("a", encoding="utf-8") as handle:
         handle.write("one more line\n")
@@ -274,6 +276,7 @@ def test_the_newest_usable_runs_are_taken_and_every_newer_one_passed_over_is_nam
         ("20261223T200000Z", "emit", "made from code changed since commit 61669ba"),
         ("20261223T200500Z", "fetch", "s2_squares.csv is missing"),
         ("20261223T200400Z", "fetch", "s2_squares.csv was changed after the run"),
+        ("20261223T200358Z", "fetch", "made by code older than D-056, which let one cloudy earlier pass stop clear passes being compared"),
         ("20261223T200355Z", "fetch", "made by code older than step 10, whose limits counted false patches at a second test site"),
         ("20261223T200350Z", "fetch", "made by code older than step 9, whose limits missed a known release of 7.36 t/h"),
         ("20261223T200300Z", "fetch", "made by code older than the finished step 7"),
@@ -432,3 +435,17 @@ def test_a_dark_patch_where_band_11_changed_too_is_named_and_not_counted(tmp_pat
     assert text.count("where band 11 changed too") == 1
     assert "Cloud, shadow and 100 m around them are left out." in text
     assert "Both sites were used to set the limits, so" in text
+
+
+def test_an_earlier_pass_passed_over_for_cloud_is_named(tmp_path):
+    # The real case of 8 Nov 2022 at Casa Grande, whose earlier pass of 3 Nov was 42 percent cloud.
+    runs = tmp_path / "runs"
+    make_emit(runs, "20261223T193628Z")
+    rows = copy.deepcopy(SQUARES)
+    rows[0]["cloudy_reference_days"] = "2025-09-18"
+    make_fetch(runs, "20261223T192834Z", rows=rows)
+    text, _ = write(runs)
+    assert (
+        "  * Earlier passes not used because cloud or shadow would have left too little clear ground: 2025-09-18."
+    ) in text
+    assert text.count("Earlier passes not used") == 1

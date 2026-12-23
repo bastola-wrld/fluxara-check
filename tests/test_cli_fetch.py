@@ -241,6 +241,7 @@ def test_fetch_writes_a_run_record_without_any_secret(tmp_path, band, clear):
         "b11_patch_noises": 1.0,
         "cloud_classes": [3, 8, 9, 10],
         "cloud_gap_pixels": 5,
+        "cloudy_references_passed_over": True,
         "smallest_patch_pixels": 30,
         "near_m": 500.0,
         "fewest_kept": 0.5,
@@ -460,7 +461,7 @@ def test_a_busy_catalogue_does_not_leave_squares_not_judged(tmp_path, band, clea
     assert {row["verdict"] for row in squares_of(run_dir).values()} == {"usable"}
 
 
-def square_files(square_dir, name, seed, plume=False, cloud=False):
+def square_files(square_dir, name, seed, plume=False, cloud=False, cloud_rows=0, cloud_bottom=0):
     """A made up square of 200 pixels on disk, as fetch keeps it, and the row that names its files."""
     rng = numpy.random.default_rng(seed)
     b11 = 4800 * (1 + 0.015 * rng.standard_normal((200, 200)))
@@ -468,6 +469,8 @@ def square_files(square_dir, name, seed, plume=False, cloud=False):
     if plume:
         b12[98:106, 98:106] *= 0.9
     scl = numpy.full((200, 200), 9 if cloud else 5)
+    scl[:cloud_rows, :] = 9  # cloud over the top rows of the square
+    scl[200 - cloud_bottom:, :] = 9  # and over the bottom rows
     row = {"product_id": name, "verdict": "cloud" if cloud else "usable", "problem": None}
     for key, values in (("b11", b11), ("b12", b12), ("scl", scl)):
         with rasterio.open(
@@ -520,3 +523,70 @@ def test_a_patch_where_band_11_changed_too_is_named_but_not_counted():
         "    2022-10-09 12SVB against the middle of 2022-10-04 and 2022-09-24: no dark patch near the site (noise 0.0071)",
         "      a dark patch of 49 pixels where band 11 changed too, not counted",
     ]
+
+
+def cloudy_case(tmp_path, target_cloud_rows=0):
+    """The case of Casa Grande in November 2022: one earlier pass with so much cloud that, with 100 m around it, half the square is gone."""
+    square_dir = tmp_path / "squares" / "site_0001"
+    square_dir.mkdir(parents=True)
+    days = ["2022-11-03", "2022-10-29", "2022-10-24", "2022-10-19"]
+    images = [
+        {"product_id": f"P{day}", "tile": "12SVB", "relative_orbit": 84, "sensed_at": datetime.fromisoformat(f"{day}T18:15:00+00:00")}
+        for day in ["2022-11-08", *days]
+    ]
+    known = {}
+    for number, image in enumerate(images[1:], start=1):
+        row = square_files(square_dir, image["product_id"], number, cloud_rows=96 if number == 1 else 0)  # 96 rows and 5 more: 49.5 percent left
+        known[image["product_id"]] = {**row, "sensed_at": image["sensed_at"]}
+    row = {name: None for name in SQUARE_COLUMNS}
+    row.update(square_files(square_dir, "P2022-11-08", 0, cloud_rows=target_cloud_rows))
+    compare_one(None, None, None, images[0], row, images, known, square_dir, tmp_path / "raw")
+    return row
+
+
+def test_an_earlier_pass_that_leaves_too_little_clear_ground_is_passed_over(tmp_path):
+    row = cloudy_case(tmp_path)
+    assert row["comparison"] == "no dark patch near the site"
+    assert row["cloudy_reference_days"] == "2022-11-03"
+    assert row["reference_days"] == "2022-10-29;2022-10-24;2022-10-19"
+    assert (row["references"], row["reference_tries"]) == (3, 4)
+    assert row["kept_pct"] == 100.0
+
+
+def test_a_pass_too_cloudy_itself_keeps_its_references_and_is_not_compared(tmp_path):
+    row = cloudy_case(tmp_path, target_cloud_rows=110)
+    assert row["cloudy_reference_days"] is None
+    assert row["reference_days"] == "2022-11-03;2022-10-29;2022-10-24"
+    assert row["comparison"] == "not compared"
+    assert row["compare_problem"].startswith("only ")
+
+
+def test_a_pass_over_a_cloudy_earlier_pass_says_so():
+    row = {name: None for name in SQUARE_COLUMNS}
+    row.update({"sensed_at": datetime(2022, 11, 8, 18, 15, tzinfo=UTC), "tile": "12SVB", "verdict": "usable",
+                "reference_days": "2022-10-29;2022-10-24;2022-10-19", "references": 3, "comparison": "no dark patch near the site",
+                "noise": 0.0071, "cloudy_reference_days": "2022-11-03"})
+    assert compare_lines([row])[1] == "      passed over as too cloudy: 2022-11-03"
+
+
+def test_earlier_passes_are_judged_together_not_one_by_one(tmp_path):
+    # Cloud over the top of one earlier pass and the bottom of the next: each leaves 67.5 percent
+    # clear ground alone, both together 35 percent, so the second is passed over.
+    square_dir = tmp_path / "squares" / "site_0001"
+    square_dir.mkdir(parents=True)
+    days = ["2022-11-03", "2022-10-29", "2022-10-24", "2022-10-19"]
+    images = [
+        {"product_id": f"P{day}", "tile": "12SVB", "relative_orbit": 84, "sensed_at": datetime.fromisoformat(f"{day}T18:15:00+00:00")}
+        for day in ["2022-11-08", *days]
+    ]
+    clouds = {1: {"cloud_rows": 60}, 2: {"cloud_bottom": 60}}
+    known = {}
+    for number, image in enumerate(images[1:], start=1):
+        row = square_files(square_dir, image["product_id"], number, **clouds.get(number, {}))
+        known[image["product_id"]] = {**row, "sensed_at": image["sensed_at"]}
+    row = {name: None for name in SQUARE_COLUMNS}
+    row.update(square_files(square_dir, "P2022-11-08", 0))
+    compare_one(None, None, None, images[0], row, images, known, square_dir, tmp_path / "raw")
+    assert row["cloudy_reference_days"] == "2022-10-29"
+    assert row["reference_days"] == "2022-11-03;2022-10-24;2022-10-19"
+    assert row["kept_pct"] == 67.5

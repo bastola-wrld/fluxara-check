@@ -177,6 +177,17 @@ committed straight to main. From step 4 on every step has its own branch and pul
   too, so the limits still need a third site.
 * Found on the way: the text at the end of fetch still said a square is compared with the
   newest earlier pass, not the middle of up to three. Fixed.
+* Second real check, from committed code d030475: at Ehrenberg the release of 7.36 t/h of 19
+  October 2021 is still a dark patch near the site (48 pixels), and no other pass is. At Casa
+  Grande no pass is: 4 and 9 October are named as dark patches where band 11 changed too, not
+  counted. But 3 November, 42 percent cloud or shadow, was also an earlier pass of the clear
+  passes of 8, 13 and 18 November, and with 100 m around its cloud they kept only 36.9 percent
+  clear ground and were not compared.
+* So an earlier pass that would leave less than half the square clear is passed over, and the
+  next older one taken (D-056).
+* Found on the way: report took a fetch run made before D-056 when it was the newest usable
+  one, and stopped on its missing column cloudy_reference_days. Such runs are now passed over
+  and named, as older runs were before.
 
 ## How a step is done
 

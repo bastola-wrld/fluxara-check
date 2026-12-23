@@ -142,6 +142,9 @@ What `fetch` says:
   the noise of band 11. `patch_b11_change` gives that middle value. A patch that fails this
   is given in `moved_patch_pixels` and not counted: ground and shadow move both bands, methane
   only band 12. Cloud, shadow and 100 m around them, on any of the passes, are left out.
+* An earlier pass that would leave less than half the square as clear ground is not used as
+  a reference, and the next older one is taken. `cloudy_reference_days` names the ones passed
+  over.
 * A dark patch is an observation. Methane makes one and so can other things. A comparison
   with no dark patch does not mean there was no gas. On the Stanford controlled releases of
   2021 the comparison found a release of 7.36 t/h and none of 5.09 t/h or less.

@@ -316,3 +316,13 @@ def test_a_patch_along_the_edge_of_a_shadow_on_an_earlier_pass_is_left_out():
     further = ground(3)
     further["scl"][98:106, 111:130] = 3  # 6 pixels to the east: the gap of 5 does not reach the patch
     assert mbmp.compare(target, [ground(2), further, ground(4)], SITE, SITE)["comparison"] == "dark patch near the site"
+
+
+def test_clear_ground_leaves_out_other_classes_and_100_m_around_cloud():
+    scl = numpy.full((40, 40), 5)
+    scl[0, 0] = 6  # water: left out, nothing around it
+    scl[20, 20] = 3  # shadow: left out with 5 pixels around it
+    clear = mbmp.clear_ground(scl)
+    assert not clear[0, 0] and clear[0, 1]
+    assert not clear[20, 20] and not clear[25, 25] and clear[26, 20]
+    assert int((~clear).sum()) == 1 + 11 * 11
