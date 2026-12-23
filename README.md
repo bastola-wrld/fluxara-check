@@ -52,7 +52,8 @@ and `s2` prints lines like these, with all the days on one line:
         2025-09-11, 2025-09-13, 2025-09-16, 2025-09-18, 2025-09-20 and 4 more
       In the catalogue: 28 images in 2 tiles (13SGR, 14SKA)
 
-Every run gets its own folder and never overwrites an older one. An `emit` run:
+Every run gets its own folder and never overwrites an older one. A run that starts in the
+same second as an earlier one gets `-2`, `-3` and so on after the time. An `emit` run:
 
     data/runs/20261223T130501Z/
         emit_looks.csv     one line for each time EMIT looked at a site
@@ -127,17 +128,19 @@ What `fetch` says:
   can disagree about cloud over the same place.
 * The scene classes are ESA's own guess. Look at a square before you trust a verdict near a
   limit.
-* `comparison` compares a usable square with the newest usable earlier pass of the same tile
-  and orbit in the site's period, named in `reference_product_id`. Cloud, shadow, water and
-  snow are left out in both. A dark patch is 30 or more touching pixels within 1 km of the
-  site where band 12 is more than 3 times the `noise` darker than band 11 predicts and than on
-  the earlier pass, while band 11 stayed the same. `patch_strength` is its mean: -0.1 means
-  band 12 lost about a tenth of its light.
+* `comparison` compares a usable square with the middle value of up to three usable earlier
+  passes of the same tile and orbit in the site's period. `reference_days` names them, newest
+  first, and `reference_product_id` the newest. Cloud, shadow, water and snow are left out in
+  all of them. A dark patch is 30 or more touching pixels within 500 m of the site where band
+  12 is more than 2 times the `noise` darker than band 11 predicts and than on the earlier
+  passes, while band 11 stayed the same. `patch_strength` is its mean: -0.1 means band 12 lost
+  about a tenth of its light.
 * The same rule turned round finds bright patches, which methane cannot make. A dark patch
-  only counts when it is bigger than the biggest bright patch of its square, given in
-  `bright_patch_pixels`: that is what the ground alone made that day.
+  only counts when it is bigger than the biggest bright patch within 500 m of the site, given
+  in `bright_patch_pixels`: that is what the ground alone made that day.
 * A dark patch is an observation. Methane makes one and so can other things. A comparison
-  with no dark patch does not mean there was no gas: a small leak is not seen at all.
+  with no dark patch does not mean there was no gas. On the Stanford controlled releases of
+  2021 the comparison found a release of 7.36 t/h and none of 5.09 t/h or less.
 * A hot spot is a pixel where band 12 is above band 11 and more than twice as bright as the
   ground, as a flame can be. Hot spots and 100 m around them are left out of the comparison
   and counted.
@@ -237,9 +240,11 @@ scene classes of two tiles of one pass can disagree. A picture of each square is
 probe for now, not by the product.
 
 Open points from the comparison step: the earlier pass is only looked for inside the site's
-period, so the first passes of a period are not compared. The limits come from one site in
-one month and are not yet checked against known releases. A patch must have 30 pixels, so
+period, so the first passes of a period are not compared. A patch must have 30 pixels, so
 a small plume is not reported at all.
+
+Open points from step 9: the limits were set on the Stanford releases of 2021 at one site and
+are not yet checked on releases they were not set on.
 
 Open points from the report step: a report covers the passes of one fetch run, so after
 `fetch --newest` it covers one pass. The owner still has to read the Copernicus and NASA

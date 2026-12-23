@@ -4,8 +4,10 @@ Is band 12 darker near the site than on an earlier pass, where band 11 has not c
 Methane absorbs light in band 12 of Sentinel 2 much more than in band 11. The comparison
 follows the multi band multi pass method (MBMP) of Varon et al. 2021, Atmos. Meas. Tech. 14,
 2771-2785, doi:10.5194/amt-14-2771-2021, read on 23 Dec 2026: for each pass, band 12 is fitted
-to band 11 over the square, and the change of band 12 against that fit on an earlier pass of
+to band 11 over the square, and the change of band 12 against that fit on earlier passes of
 the same tile and orbit is taken away. What is left is darker where band 12 lost light.
+With several earlier passes, the middle value of their changes is taken away, pixel by pixel,
+so that one earlier pass that holds a plume itself does not hide or mirror the plume.
 
 A dark patch is an observation. Methane makes one, and so can other things. It names no source.
 """
@@ -32,16 +34,24 @@ HOT_GROW = 5
 # A pixel is dark when it is more than DARK_SIGMAS times the noise below zero, and band 11
 # changed by no more than B11_SIGMAS times its own noise. The noise is the spread of the whole
 # square, measured from the median distance so that changed fields do not inflate it.
-DARK_SIGMAS = 3.0
+DARK_SIGMAS = 2.0
 B11_SIGMAS = 3.0
 # A patch is dark pixels that touch, also by a corner. It counts near the site when one of its
 # pixels lies within NEAR_M of the site, it has at least SMALLEST_PATCH pixels, and it is bigger
-# than the biggest bright patch anywhere in the same square. Methane only darkens band 12, so a
+# than the biggest bright patch within NEAR_M of the site. Methane only darkens band 12, so a
 # bright patch made by the same rule turned round shows what the ground alone makes that day.
-# In six real pairs of September 2025 over the first demo site the ground made bright patches
-# of up to 27 pixels within 1 km of the site, and the biggest dark patch away from a flame had 6.
+# Checked on 23 Dec 2026 against the Stanford controlled releases of 2021 near Ehrenberg,
+# Arizona (Sherwin et al. 2023, doi:10.1038/s41598-023-30761-2), 18 pairs of passes:
+# * the release of 7.36 t/h of 19 Oct 2021 made dark patches of 42 and 35 pixels within 500 m
+#   against two clean passes, but at 3 times the noise only 22 and 18, under 30;
+# * on 8 pairs of passes before the releases the biggest dark patch within 500 m had 9 pixels,
+#   while within 1 km fields made two of 181 and 116 pixels that the old rule counted;
+# * bright patches anywhere in the square reached 3288 pixels in changed fields and would have
+#   hidden the release of 19 Oct against 9 Oct, while within 500 m they had at most 5 pixels.
+# Releases of 5.09, 3.52, 1.67 and 1.38 t/h made no patch of 30 pixels. The limits were set on
+# this one site, so they still have to be checked on releases they were not set on.
 SMALLEST_PATCH = 30
-NEAR_M = 1000.0
+NEAR_M = 500.0
 PIXEL_M = 20.0
 # Fewer pixels than this share of the square kept in both passes: not compared.
 FEWEST_KEPT = 0.5
@@ -113,23 +123,35 @@ def nearest_m(pixels, site_row, site_col):
     return min(((row - site_row) ** 2 + (col - site_col) ** 2) ** 0.5 for row, col in pixels) * PIXEL_M
 
 
-def compare(target, reference, site_row, site_col):
+def compare(target, references, site_row, site_col):
     """
-    Compare a pass with an earlier pass of the same tile and orbit. Each is a dict with the
-    squares b11, b12 and scl, of the same size and map grid. site_row and site_col give the
-    site's pixel in the square. Returns the facts, and the MBMP picture under "picture".
+    Compare a pass with one or more earlier passes of the same tile and orbit. Each is a dict
+    with the squares b11, b12 and scl, of the same size and map grid; references is one such
+    dict or a list of them. site_row and site_col give the site's pixel in the square. Returns
+    the facts, and the MBMP picture under "picture".
     """
-    arrays = [numpy.asarray(part[key], dtype="float64") for part in (target, reference) for key in ("b11", "b12")]
-    t11, t12, r11, r12 = arrays
-    if not all(array.shape == t11.shape for array in (*arrays, target["scl"], reference["scl"])):
-        raise ValueError("the squares of the two passes differ in size")
+    if isinstance(references, dict):
+        references = [references]
+    if not references:
+        raise ValueError("no earlier pass to compare with")
+    t11, t12 = (numpy.asarray(target[key], dtype="float64") for key in ("b11", "b12"))
+    earlier = [{key: numpy.asarray(part[key], dtype="float64") for key in ("b11", "b12")} for part in references]
+    shapes = [t11, t12, target["scl"], *(part[key] for part in earlier for key in ("b11", "b12")), *(part["scl"] for part in references)]
+    if not all(numpy.shape(array) == t11.shape for array in shapes):
+        raise ValueError("the squares of the passes differ in size")
     kept_t = numpy.isin(target["scl"], KEEP) & (t11 > 0) & (t12 > 0)
-    kept_r = numpy.isin(reference["scl"], KEEP) & (r11 > 0) & (r12 > 0)
-    hot_t, hot_r = hot_spots(t11, t12, kept_t), hot_spots(r11, r12, kept_r)
+    kept_r = numpy.ones_like(kept_t)
+    hot_r = numpy.zeros_like(kept_t)
+    for part, raw in zip(earlier, references, strict=True):
+        kept = numpy.isin(raw["scl"], KEEP) & (part["b11"] > 0) & (part["b12"] > 0)
+        hot_r |= hot_spots(part["b11"], part["b12"], kept)
+        kept_r &= kept
+    hot_t = hot_spots(t11, t12, kept_t)
     used = kept_t & kept_r & ~grow(hot_t | hot_r, HOT_GROW)
 
     facts = {
         "comparison": "not compared",
+        "references": len(references),
         "kept_pct": round(100 * float(used.mean()), 1),
         "hot_pixels_target": int(hot_t.sum()),
         "hot_pixels_reference": int(hot_r.sum()),
@@ -153,16 +175,17 @@ def compare(target, reference, site_row, site_col):
         return facts
 
     change_t, _ = single_pass(t11, t12, used)
-    change_r, _ = single_pass(r11, r12, used)
+    change_r = numpy.median([single_pass(part["b11"], part["b12"], used)[0] for part in earlier], axis=0)
     picture = change_t - change_r
     noise = robust_noise(picture[used])
+    r11 = numpy.median([part["b11"] for part in earlier], axis=0)
     b11_change = numpy.where(used, t11 / numpy.where(used, r11, 1.0), numpy.nan)
     b11_change = b11_change / numpy.median(b11_change[used]) - 1
     b11_noise = robust_noise(b11_change[used])
     steady = used & (numpy.abs(numpy.nan_to_num(b11_change)) <= B11_SIGMAS * b11_noise)
     dark = steady & (numpy.nan_to_num(picture) < -DARK_SIGMAS * noise)
     bright = steady & (numpy.nan_to_num(picture) > DARK_SIGMAS * noise)
-    ground = max((len(group) for group in patches(bright)), default=0)
+    ground = max((len(group) for group in patches(bright) if nearest_m(group, site_row, site_col) <= NEAR_M), default=0)
 
     near = [
         group for group in patches(dark)

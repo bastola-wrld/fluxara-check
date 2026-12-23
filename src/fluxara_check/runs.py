@@ -7,13 +7,26 @@ import subprocess
 from fluxara_check import __version__
 
 STAMP_FORMAT = "%Y%m%dT%H%M%SZ"
+# On 23 Dec 2026 an emit run for a site before EMIT's record took under a second, and the
+# report started after it in the same second found its folder taken. A run that starts in the
+# same second as an earlier one gets -2, -3 and so on after the time. Such names still sort
+# after the earlier run and before any run of a later second.
+MOST_RUNS_PER_SECOND = 99
 
 
 def start_run(out_dir, started):
     """Make the folder out_dir/runs/<UTC time> for this run and return it. Never reuses one."""
-    run_dir = pathlib.Path(out_dir) / "runs" / started.strftime(STAMP_FORMAT)
-    run_dir.mkdir(parents=True, exist_ok=False)
-    return run_dir
+    runs = pathlib.Path(out_dir) / "runs"
+    runs.mkdir(parents=True, exist_ok=True)
+    stamp = started.strftime(STAMP_FORMAT)
+    for number in range(1, MOST_RUNS_PER_SECOND + 1):
+        run_dir = runs / (stamp if number in (1,) else f"{stamp}-{number}")
+        try:
+            run_dir.mkdir()
+        except FileExistsError:
+            continue
+        return run_dir
+    raise FileExistsError(f"{MOST_RUNS_PER_SECOND} runs already started at {stamp}")
 
 
 def ask_git(*words):
