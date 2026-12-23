@@ -50,3 +50,6 @@ Notes, from pages read on 23 December 2026:
 * Every picture made from a Sentinel 2 image: "Contains modified Copernicus Sentinel data [year]".
 * Every report that lists Sentinel 2 images from the catalogue: "Copernicus Sentinel data [year]".
 * Every use of EMIT plumes: the NASA citation for the data set, with its DOI 10.5067/EMIT/EMITL2BCH4PLM.002.
+* The report of step 8 prints "Contains modified Copernicus Sentinel data [years]", because its
+  comparison changes the images, the EMIT DOI, and a line that neither the European Union nor
+  NASA has reviewed or endorsed it.

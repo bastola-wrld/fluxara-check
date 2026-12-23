@@ -20,9 +20,10 @@ Early. What works today:
 * A verdict for each square and each pass: usable, cloud, water or no data.
 * Each usable square compared with an earlier usable pass of the same tile and orbit: a dark
   patch near the site or not, and the hot spots near it.
+* A one page report for one site, written from earlier emit and fetch runs.
 
-What does not exist yet: any check of the comparison against known releases, any report.
-Do not show this to a customer.
+What does not exist yet: any check of the comparison against known releases, any reviewed
+report. Do not show a report to a customer.
 
 ## Run it
 
@@ -33,6 +34,7 @@ Do not show this to a customer.
     uv run fluxara-check emit examples/sites.csv
     uv run fluxara-check s2 examples/sites.csv
     uv run fluxara-check fetch examples/sites.csv --newest
+    uv run fluxara-check report demo-whole
 
 `sites` checks the list and asks nobody. `emit` asks NASA's public search service, and `s2`
 asks the catalogue of the Copernicus Data Space. Both need the internet and no login.
@@ -142,6 +144,18 @@ What `fetch` says:
 * The comparison picture is `mbmp_file` in `squares`: negative is darker in band 12.
 * Each download is tried again up to three times when the network drops.
 
+What `report` does:
+
+* It asks no service. It reads the newest emit run and the newest fetch run in `data/runs`
+  that hold the site and can be trusted, and writes `report.md` in a run folder of its own.
+* A run is passed over when it was made from code that was not committed, by code older
+  than the steps the report needs, when a table is missing or was changed after the run,
+  when an image of the site failed, or when it asked about another place or period. Every
+  run passed over is named with its reason, on the screen, in the report and in the run
+  record. So commit before a run that a report will use.
+* A report written by code that was not committed says DRAFT at the top.
+* The report says what was seen and what was not. It names no source and gives no amount.
+
 ## The site list
 
 A CSV file with one line for each site. Save it as CSV UTF-8.
@@ -170,6 +184,7 @@ with its line number and stops.
 | `src/fluxara_check/squares.py` | Cuts the square around a site from a band and reads a tile's metadata |
 | `src/fluxara_check/judge.py` | Judges a square from its scene classes: usable, cloud, water or no data |
 | `src/fluxara_check/mbmp.py` | Compares a square with an earlier pass: dark patch near the site or not, and hot spots |
+| `src/fluxara_check/report.py` | Chooses the runs for a site and writes its one page report |
 | `src/fluxara_check/geometry.py` | Search box around a site, distance from a site to an outline |
 | `src/fluxara_check/tables.py` | Writes sorted tables and their hashes |
 | `src/fluxara_check/runs.py` | Run folders and run records |
@@ -198,10 +213,9 @@ Parts of the code are written with Claude, then read, run and changed by the own
 
 ## Next steps
 
-1. A one page report for one site, with its run record.
-2. The smallest leak each usable image could have shown, checked against the Stanford
+1. The smallest plume each usable image could have shown, checked against the Stanford
    controlled releases, and the limits of the comparison checked against them.
-3. A reviewed report, sent by email.
+2. A reviewed report, sent by email.
 
 Open points from the EMIT step: a less sure look can only be settled by reading the scene
 file itself, and the 30 km search distance rests on one scene and must be checked against
@@ -224,3 +238,7 @@ Open points from the comparison step: the earlier pass is only looked for inside
 period, so the first passes of a period are not compared. The limits come from one site in
 one month and are not yet checked against known releases. A patch must have 30 pixels, so
 a small plume is not reported at all.
+
+Open points from the report step: a report covers the passes of one fetch run, so after
+`fetch --newest` it covers one pass. The owner still has to read the Copernicus and NASA
+terms named in `docs/LICENCE_REGISTER.md` before any report is sold.

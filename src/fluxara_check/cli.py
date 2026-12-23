@@ -1,5 +1,6 @@
 """The command line: fluxara-check."""
 import argparse
+import pathlib
 import sys
 import time
 from datetime import UTC, datetime
@@ -8,7 +9,7 @@ from xml.etree import ElementTree
 import rasterio
 import requests
 
-from fluxara_check import __version__, mbmp
+from fluxara_check import __version__, mbmp, report
 from fluxara_check.cdse import Copernicus, FetchError, LoginError, read_env
 from fluxara_check.coverage import check_emit_record, check_emit_scenes, check_s2_images
 from fluxara_check.emit import (
@@ -824,6 +825,37 @@ def radius(text):
     return number
 
 
+def run_report(site_id, out_dir, out, clock=utc_now):
+    """Write report.md for one site in a new run folder, from the newest usable emit and fetch runs."""
+    started = clock()
+    emit, fetch, skipped = report.choose_runs(pathlib.Path(out_dir) / "runs", site_id)
+    code = code_version()
+    text = report.build_report(site_id, emit, fetch, started, code, skipped)
+    run_dir = start_run(out_dir, started)
+    path = run_dir / "report.md"
+    path.write_text(text, encoding="utf-8")
+    inputs = [
+        {"run": run_dir_in.name, "command": record["command"], "commit": record["code"]["commit"], "tables": record["tables"]}
+        for run_dir_in, record in (emit, fetch)
+    ]
+    write_run_record(run_dir, {
+        "tool": "fluxara-check",
+        "command": "report",
+        "code": code,
+        "started_at": started.isoformat(),
+        "finished_at": clock().isoformat(),
+        "site_id": site_id,
+        "inputs": inputs,
+        "passed_over": [{"run": name, "command": command, "reason": why} for name, command, why in skipped],
+        "report": {"file": "report.md", "sha256": file_sha256(path)},
+    })
+    print(f"Report:     {path}", file=out)
+    print(f"Made from:  emit run {emit[0].name} and fetch run {fetch[0].name}", file=out)
+    for name, command, why in skipped:
+        print(f"Passed over {command} run {name}: {why}", file=out)
+    print(f"Run record: {run_dir / 'run.json'}", file=out)
+
+
 def main(argv=None, http=None, clock=utc_now, sleep=time.sleep, env_path=".env"):
     """
     Run the command line. Returns 0 when all went well, 2 when the input is wrong and 1
@@ -866,11 +898,17 @@ def main(argv=None, http=None, clock=utc_now, sleep=time.sleep, env_path=".env")
         "--limit", type=positive, default=5, help="at most this many images per site, newest first (default 5)"
     )
     fetch.add_argument("--out", default="data", help="folder for the results (default data)")
+
+    one_page = commands.add_parser("report", help="write a one page report for one site from earlier emit and fetch runs")
+    one_page.add_argument("site_id", help="the site, as written in the site list")
+    one_page.add_argument("--out", default="data", help="folder that holds the runs (default data)")
     args = parser.parse_args(argv)
 
     try:
         if args.command == "sites":
             show_sites(args.path, sys.stdout)
+        elif args.command == "report":
+            run_report(args.site_id, args.out, sys.stdout, clock)
         else:
             session = http if http is not None else requests.Session()
             if args.command == "emit":
@@ -889,6 +927,11 @@ def main(argv=None, http=None, clock=utc_now, sleep=time.sleep, env_path=".env")
         print(f"{args.path} has {len(error.problems)} problem(s):", file=sys.stderr)
         for problem in error.problems:
             print(f"  {problem}", file=sys.stderr)
+        return 2
+    except report.ReportError as error:
+        print(f"Cannot write a report for {args.site_id}:", file=sys.stderr)
+        for problem in error.problems:
+            print(problem, file=sys.stderr)
         return 2
     except LoginError as error:
         print(f"Cannot log in: {error}.", file=sys.stderr)
