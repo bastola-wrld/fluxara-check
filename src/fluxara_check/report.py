@@ -100,6 +100,8 @@ def fetch_problem(run_dir, record, site_id, site):
         return "made by code older than step 9, whose limits missed a known release of 7.36 t/h"
     if "b11_patch_noises" not in settings:
         return "made by code older than step 10, whose limits counted false patches at a second test site"
+    if "cloudy_references_passed_over" not in settings:
+        return "made by code older than D-056, which let one cloudy earlier pass stop clear passes being compared"
     problem = code_problem(record) or table_problem(run_dir, tables)
     if problem:
         return problem

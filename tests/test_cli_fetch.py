@@ -241,6 +241,7 @@ def test_fetch_writes_a_run_record_without_any_secret(tmp_path, band, clear):
         "b11_patch_noises": 1.0,
         "cloud_classes": [3, 8, 9, 10],
         "cloud_gap_pixels": 5,
+        "cloudy_references_passed_over": True,
         "smallest_patch_pixels": 30,
         "near_m": 500.0,
         "fewest_kept": 0.5,

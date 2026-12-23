@@ -838,6 +838,7 @@ def run_fetch(path, newest, limit, out_dir, http, out, clock=utc_now, sleep=time
             "b11_patch_noises": mbmp.B11_PATCH_NOISES,
             "cloud_classes": list(mbmp.CLOUDY),
             "cloud_gap_pixels": mbmp.CLOUD_GAP,
+            "cloudy_references_passed_over": True,
             "smallest_patch_pixels": mbmp.SMALLEST_PATCH,
             "near_m": mbmp.NEAR_M,
             "fewest_kept": mbmp.FEWEST_KEPT,

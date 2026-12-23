@@ -185,6 +185,9 @@ committed straight to main. From step 4 on every step has its own branch and pul
   clear ground and were not compared.
 * So an earlier pass that would leave less than half the square clear is passed over, and the
   next older one taken (D-056).
+* Found on the way: report took a fetch run made before D-056 when it was the newest usable
+  one, and stopped on its missing column cloudy_reference_days. Such runs are now passed over
+  and named, as older runs were before.
 
 ## How a step is done
 
