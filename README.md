@@ -11,64 +11,57 @@ Every number will carry its source and a run record.
 Early. What works today:
 
 * Reading and checking a site list.
-* The EMIT record check: on how many of the days you asked about the NASA EMIT plume
-  record could hold an observation at all.
-* The EMIT plume search: which plumes NASA reports near each site, with NASA's raw answers
-  saved, one hashed table and a run record.
+* The days on which NASA's EMIT plume list could hold an observation at all.
+* The days on which EMIT looked at each site, plume or no plume.
+* The plumes NASA reports near each site, joined to the look they came from.
 
 What does not exist yet: any image, any detection of our own, any report. Do not show this
 to a customer.
 
 ## Run it
 
-```bash
-uv sync
-uv run pytest -q
-uv run ruff check .
-uv run fluxara-check sites examples/sites.csv
-uv run fluxara-check emit examples/sites.csv
-```
+    uv sync
+    uv run pytest -q
+    uv run ruff check .
+    uv run fluxara-check sites examples/sites.csv
+    uv run fluxara-check emit examples/sites.csv
 
-### fluxara-check sites
+`sites` checks the list and asks nobody. `emit` asks NASA's public search service, which
+needs the internet and no login. For each site it prints lines like these:
 
-Checks the list and asks nobody. It prints this:
-
-```text
-site_id                latitude  longitude  start       end         days  EMIT record            why
-demo-whole             32.2412   -102.0489  2025-09-01  2025-09-30  30    whole (30 of 30 days)  the whole period is inside the record
-demo-past-the-end      -26.2411  28.0353    2026-08-01  2026-09-30  61    part (31 of 61 days)   the record ends on 2026-08-31
-demo-after-the-record  31.8000   6.0000     2026-10-01  2026-12-31  92    none (0 of 92 days)    the record ends on 2026-08-31
-demo-during-the-pause  38.5000   54.2000    2022-10-01  2022-12-31  92    none (0 of 92 days)    EMIT recorded no data from 2022-09-13 to 2023-01-06
-demo-too-far-north     57.5000   1.5000     2025-06-01  2025-06-30  30    none (0 of 30 days)    EMIT data stop at 54 degrees north and south
-
-5 sites read from examples/sites.csv
-EMIT record: on how many of the days you asked about NASA's EMIT plume list could
-hold an observation. It does not say that EMIT looked at the site on those days,
-and it never means that there was no leak.
-```
-
-### fluxara-check emit
-
-Asks NASA's public search service which EMIT plumes it reports within 5 km of each site
-during its period. It needs the internet and no login. Sites whose period lies outside the
-record are not searched.
+    demo-whole: 2025-09-01 to 2025-09-30, 30 days
+      EMIT looked on 1 day: 2025-09-22
+      NASA's plume list: 1 plume within 5 km, on 2025-09-22
 
 Every run gets its own folder and never overwrites an older one:
 
-```text
-data/runs/20261223T130501Z/
-    emit_plumes.csv                         one line for each plume near a site
-    run.json                                what was asked, by which code, with which result
-    raw/emit_cmr/site_0001/page_0001.json   NASA's answers, exactly as sent
-```
+    data/runs/20261223T130501Z/
+        emit_looks.csv     one line for each time EMIT looked at a site
+        emit_plumes.csv    one line for each plume near a site
+        run.json           what was asked, by which code, with which result
+        raw/site_0001/     NASA's answers for the first site, exactly as sent
 
 Use `--radius-km 2` for another distance and `--out somewhere` for another folder. The
 `data` folder is never committed.
 
-Read the result with care. NASA's list holds only plumes that EMIT saw and that NASA's
-reviewers confirmed. A site with no plume in the list was either not looked at, hidden by
-cloud, or had no plume large enough for EMIT. A plume near a site is an observation near
-that site. It does not say where the gas came from.
+## How to read the result
+
+* EMIT looked means that NASA holds a scene whose outline contains the site. Cloud may
+  still have hidden the site.
+* NASA describes each scene in two versions of its data, 002 and 003. Where both know a
+  scene, the outline of version 003 decides. Where only version 002 knows a scene, the look
+  is kept and marked: the screen names the day, and `granule_v003` is empty in
+  `emit_looks.csv`. The outline of version 002 may be too wide, as it was for the one scene
+  compared, so on such a day the site may lie outside the picture.
+* Days after the day of the run do not count, and the newest scenes may not be in NASA's
+  catalogue yet.
+* Cloud cover is listed as NASA reports it. Two versions of NASA's data can disagree about
+  the same scene, so it is not judged yet.
+* NASA's plume list holds only plumes that EMIT saw and that NASA's reviewers confirmed.
+  When EMIT looked and the list has no plume, a plume may still have been there.
+* When EMIT did not look, nothing is known.
+* A plume near a site is an observation near that site. It does not say where the gas came
+  from.
 
 ## The site list
 
@@ -90,9 +83,10 @@ with its line number and stops.
 | File | What it does |
 |---|---|
 | `src/fluxara_check/sites.py` | Reads and checks the site list |
-| `src/fluxara_check/coverage.py` | Dated facts about the EMIT record, and the record check |
+| `src/fluxara_check/coverage.py` | Dated facts about the EMIT records, and the day counts |
 | `src/fluxara_check/emit.py` | Asks NASA for plumes near a site and reads the answers |
-| `src/fluxara_check/geometry.py` | Search box around a site, distance from a site to a plume outline |
+| `src/fluxara_check/emit_scenes.py` | Finds the times EMIT looked at a site and joins plumes to them |
+| `src/fluxara_check/geometry.py` | Search box around a site, distance from a site to an outline |
 | `src/fluxara_check/tables.py` | Writes sorted tables and their hashes |
 | `src/fluxara_check/runs.py` | Run folders and run records |
 | `src/fluxara_check/cli.py` | The commands |
@@ -120,10 +114,12 @@ Parts of the code are written with Claude, then read, run and changed by the own
 
 ## Next steps
 
-1. The days on which EMIT looked at each site, plume or no plume, so that "nothing in the
-   list" can be told apart from "never looked".
-2. Sentinel 2 images over each site from the Copernicus Data Space: usable or not, and why.
-3. A one page report for one site, with its run record.
-4. Our own MBMP on one image, then the smallest leak each image could have shown, checked
+1. Sentinel 2 images over each site from the Copernicus Data Space: usable or not, and why.
+2. A one page report for one site, with its run record.
+3. Our own MBMP on one image, then the smallest leak each image could have shown, checked
    against the Stanford controlled releases.
-5. A reviewed report, sent by email.
+4. A reviewed report, sent by email.
+
+Open points from the EMIT step: a less sure look can only be settled by reading the scene
+file itself, and the 30 km search distance rests on one scene and must be checked against
+more.

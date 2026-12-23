@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 import requests
 
 from fluxara_check import __version__
-from fluxara_check.coverage import check_emit_record
+from fluxara_check.coverage import check_emit_record, check_emit_scenes
 from fluxara_check.emit import (
     NASA_SEARCH_URL,
     PAGE_SIZE,
@@ -14,6 +14,13 @@ from fluxara_check.emit import (
     VERSION,
     find_plumes,
     search_params,
+)
+from fluxara_check.emit_scenes import (
+    SCENE_PRODUCT,
+    SCENE_VERSIONS,
+    SEARCH_MARGIN_KM,
+    find_looks,
+    link_plumes,
 )
 from fluxara_check.runs import code_version, start_run, write_run_record
 from fluxara_check.sites import SiteListError, read_sites
@@ -24,12 +31,18 @@ RECORD_NOTE = (
     "hold an observation. It does not say that EMIT looked at the site on those days,\n"
     "and it never means that there was no leak."
 )
-PLUME_NOTE = (
-    "Read this with care. NASA's list holds only plumes that EMIT saw and that NASA's\n"
-    "reviewers confirmed. A site with no plume in the list was either not looked at,\n"
-    "hidden by cloud, or had no plume large enough for EMIT. This step cannot tell these\n"
-    "apart yet. A plume near a site is an observation near that site. It does not say\n"
-    "where the gas came from."
+EMIT_NOTE = (
+    "Read this with care.\n"
+    "EMIT looked: NASA holds a scene whose outline contains the site. Where only version 002\n"
+    "of NASA's data knows a scene, its outline may be too wide and the site may lie outside\n"
+    "the picture. The newest scenes may not be in NASA's catalogue yet.\n"
+    "Cloud may have hidden the site. Cloud cover is in emit_looks.csv as NASA reports it, and\n"
+    "two versions of NASA's data can disagree, so it is not judged yet.\n"
+    "NASA's plume list holds only plumes that EMIT saw and that NASA's reviewers confirmed.\n"
+    "When EMIT looked and the list has no plume, a plume may still have been there: hidden\n"
+    "by cloud, too small for EMIT, or not confirmed. When EMIT did not look, nothing is known.\n"
+    "A plume near a site is an observation near that site. It does not say where the gas\n"
+    "came from."
 )
 PLUME_COLUMNS = [
     "site_id",
@@ -43,6 +56,20 @@ PLUME_COLUMNS = [
     "quicklook_url",
     "cmr_concept_id",
     "revision_date",
+]
+LOOK_COLUMNS = [
+    "site_id",
+    "started_at",
+    "ended_at",
+    "granule_v002",
+    "granule_v003",
+    "cloud_cover_v002",
+    "cloud_cover_v003",
+    "orbit",
+    "scene",
+    "solar_zenith",
+    "plumes_within_radius",
+    "quicklook_url",
 ]
 
 
@@ -62,12 +89,26 @@ def record_text(check, site):
     return f"{check.answer} ({check.days_in_record} of {site.days} days)"
 
 
-def days_text(plumes):
-    """The days on which plumes were seen, as short text."""
-    days = sorted({str(plume["observed_at"].date()) for plume in plumes})
-    if len(days) > 5:
-        return ", ".join(days[:5]) + f" and {len(days) - 5} more days"
+def count_text(number, word):
+    """1 day, 2 days, 0 days."""
+    return f"{number} {word}" if number == 1 else f"{number} {word}s"
+
+
+def days_text(moments):
+    """The days of some moments as short text, oldest first, each day once."""
+    days = sorted({str(moment.date()) for moment in moments})
+    if len(days) > 8:
+        return ", ".join(days[:8]) + f" and {len(days) - 8} more"
     return ", ".join(days)
+
+
+def as_record(check, site):
+    return {
+        "answer": check.answer,
+        "days_in_record": check.days_in_record,
+        "days_asked": site.days,
+        "reason": check.reason,
+    }
 
 
 def show_sites(path, out):
@@ -92,20 +133,68 @@ def show_sites(path, out):
     print(RECORD_NOTE, file=out)
 
 
+def describe(site, radius_km, list_check, scene_check, plumes, looks, without_look):
+    """The lines printed for one site: when EMIT looked and what NASA's plume list holds."""
+    lines = [f"{site.site_id}: {site.start} to {site.end}, {count_text(site.days, 'day')}"]
+
+    if scene_check.days_in_record:
+        days = {look["started_at"].date() for look in looks}
+        text = f"  EMIT looked on {count_text(len(days), 'day')}"
+        if looks:
+            text += f": {days_text(look['started_at'] for look in looks)}"
+        if scene_check.answer == "part":
+            text += f" (it could look on {scene_check.days_in_record} of the {site.days} days: {scene_check.reason})"
+    else:
+        text = f"  EMIT could not look: {scene_check.reason}"
+    lines.append(text)
+
+    sure = {look["started_at"].date() for look in looks if look["granule_v003"]}
+    less_sure = [look["started_at"] for look in looks if look["started_at"].date() not in sure]
+    if less_sure:
+        lines.append(
+            f"  Note: on {len({moment.date() for moment in less_sure})} of these days only version 002"
+            f" knows the scene, and its outline may be too wide: {days_text(less_sure)}"
+        )
+
+    if not list_check.days_in_record:
+        text = f"  NASA's plume list: not searched ({list_check.reason})"
+    else:
+        if plumes:
+            on_days = days_text(plume["observed_at"] for plume in plumes)
+            text = f"  NASA's plume list: {count_text(len(plumes), 'plume')} within {radius_km:g} km, on {on_days}"
+        else:
+            text = f"  NASA's plume list: no plume within {radius_km:g} km"
+        if list_check.answer == "part":
+            text += f" (the list covers {list_check.days_in_record} of the {site.days} days: {list_check.reason})"
+    lines.append(text)
+
+    if without_look:
+        verb = "was" if len(without_look) == 1 else "were"
+        lines.append(
+            f"  Note: {count_text(len(without_look), 'plume')} nearby {verb} seen in a pass that has no"
+            " look at the site itself"
+        )
+    return lines
+
+
 def run_emit(path, radius_km, out_dir, http, out, clock=utc_now):
     """
-    For every site, ask NASA which plumes it reports nearby. Saves NASA's raw pages, one
-    table of plumes and a run record in a new run folder, and prints a short summary.
+    For every site, ask NASA when EMIT looked at it and which plumes it reports nearby.
+    Saves NASA's raw pages, two tables and a run record in a new run folder, and prints
+    a short summary.
     """
     sites = read_sites(path)
     started = clock()
     run_dir = start_run(out_dir, started)
 
-    table_rows = []
+    plume_rows = []
+    look_rows = []
     site_records = []
-    screen = [("site_id", "EMIT record", f"plumes within {radius_km:g} km", "seen on (UTC)")]
+    screen = []
     for number, site in enumerate(sites, start=1):
-        check = check_emit_record(site)
+        list_check = check_emit_record(site)
+        scene_check = check_emit_scenes(site, started.date())
+        raw_dir = run_dir / "raw" / f"site_{number:04d}"
         record = {
             "number": number,
             "site_id": site.site_id,
@@ -113,34 +202,32 @@ def run_emit(path, radius_km, out_dir, http, out, clock=utc_now):
             "longitude": site.longitude,
             "start": str(site.start),
             "end": str(site.end),
-            "emit_record": {
-                "answer": check.answer,
-                "days_in_record": check.days_in_record,
-                "days_asked": site.days,
-                "reason": check.reason,
-            },
-            "search": None,
+            "plume_list": as_record(list_check, site),
+            "scenes": as_record(scene_check, site),
+            "plume_search": None,
+            "look_search": None,
+            "raw_pages": str(raw_dir.relative_to(run_dir)),
         }
-        if check.days_in_record:
-            raw_dir = run_dir / "raw" / "emit_cmr" / f"site_{number:04d}"
-            plumes, counts = find_plumes(http, site, radius_km, raw_dir)
-            record["search"] = {
-                **counts,
-                "asked": search_params(site, radius_km),
-                "raw_pages": str(raw_dir.relative_to(run_dir)),
-            }
-            for plume in plumes:
-                row = {name: plume[name] for name in PLUME_COLUMNS[1:]}
-                table_rows.append({"site_id": site.site_id, **row})
-            screen.append((site.site_id, record_text(check, site), str(len(plumes)), days_text(plumes)))
-        else:
-            screen.append((site.site_id, record_text(check, site), "not searched", check.reason))
-        site_records.append(record)
+        plumes, looks, without_look = [], [], []
+        if list_check.days_in_record:
+            plumes, counts = find_plumes(http, site, radius_km, raw_dir / "emit_plumes")
+            record["plume_search"] = {**counts, "asked": search_params(site, radius_km)}
+        if scene_check.days_in_record:
+            looks, counts = find_looks(http, site, raw_dir / "emit_scenes")
+            without_look = link_plumes(looks, plumes)
+            record["look_search"] = {**counts, "plumes_without_a_look": len(without_look)}
 
-    table_path = run_dir / "emit_plumes.csv"
-    digest = write_table(
-        table_rows, PLUME_COLUMNS, table_path, sort_by=["site_id", "observed_at", "granule_id"]
+        plume_rows += [{"site_id": site.site_id, **plume} for plume in plumes]
+        look_rows += [{"site_id": site.site_id, **look} for look in looks]
+        site_records.append(record)
+        screen += describe(site, radius_km, list_check, scene_check, plumes, looks, without_look)
+
+    plume_path = run_dir / "emit_plumes.csv"
+    look_path = run_dir / "emit_looks.csv"
+    plume_hash = write_table(
+        plume_rows, PLUME_COLUMNS, plume_path, sort_by=["site_id", "observed_at", "granule_id"]
     )
+    look_hash = write_table(look_rows, LOOK_COLUMNS, look_path, sort_by=["site_id", "started_at"])
     record_path = write_run_record(run_dir, {
         "tool": "fluxara-check",
         "command": "emit",
@@ -149,28 +236,36 @@ def run_emit(path, radius_km, out_dir, http, out, clock=utc_now):
         "finished_at": clock().isoformat(),
         "site_list": {"path": str(path), "sha256": file_sha256(path), "sites": len(sites)},
         "emit": {
-            "product": PRODUCT,
-            "version": VERSION,
             "search_url": NASA_SEARCH_URL,
             "page_size": PAGE_SIZE,
+            "plume_product": PRODUCT,
+            "plume_version": VERSION,
             "radius_km": radius_km,
+            "scene_product": SCENE_PRODUCT,
+            "scene_versions": list(SCENE_VERSIONS),
+            "scene_search_km": SEARCH_MARGIN_KM,
         },
         "sites": site_records,
-        "table": {
-            "file": table_path.name,
-            "sha256": digest,
-            "rows": len(table_rows),
-            "columns": PLUME_COLUMNS,
+        "tables": {
+            "plumes": {"file": plume_path.name, "sha256": plume_hash, "rows": len(plume_rows)},
+            "looks": {"file": look_path.name, "sha256": look_hash, "rows": len(look_rows)},
         },
     })
 
-    print_table(screen, out)
+    for line in screen:
+        print(line, file=out)
     print(file=out)
-    print(f"Table:      {table_path}", file=out)
-    print(f"sha256:     {digest}", file=out)
-    print(f"Run record: {record_path}", file=out)
+    results = [
+        ("Plumes:", plume_path),
+        ("", f"sha256 {plume_hash}"),
+        ("Looks:", look_path),
+        ("", f"sha256 {look_hash}"),
+        ("Run record:", record_path),
+    ]
+    for label, value in results:
+        print(f"{label:<11} {value}", file=out)
     print(file=out)
-    print(PLUME_NOTE, file=out)
+    print(EMIT_NOTE, file=out)
 
 
 def radius(text):
@@ -202,7 +297,7 @@ def main(argv=None, http=None, clock=utc_now):
     sites.add_argument("path", help="the site list, a CSV file")
 
     emit = commands.add_parser(
-        "emit", help="ask NASA which EMIT plumes it reports near each site"
+        "emit", help="ask NASA when EMIT looked at each site and which plumes it reports nearby"
     )
     emit.add_argument("path", help="the site list, a CSV file")
     emit.add_argument(
