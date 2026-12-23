@@ -24,6 +24,12 @@ TIMEOUT = 120  # seconds. One band is about 18.6 MB and took 8.5 s on 23 Dec 202
 MOST_HOPS = 6
 WHO = {"User-Agent": "fluxara-check"}
 
+# The catalogue needs no login, but on 23 Dec 2026 it answered 429 Too Many Requests to 10
+# searches in a row during one fetch run of 18 images, and those squares stayed not judged.
+# So a catalogue search is tried again after longer waits, or after the wait the catalogue
+# asks for in Retry-After, up to MOST_WAIT seconds.
+CATALOGUE_WAITS = (5, 15, 30, 60)
+MOST_WAIT = 120
 
 class LoginError(Exception):
     """The login is missing from .env, or the service refused it."""
@@ -140,3 +146,40 @@ class Copernicus:
                 return response.content
             raise FetchError(f"{short(url)} answered {response.status_code}")
         raise FetchError(f"more than {MOST_HOPS} redirects for {short(url)}")
+
+
+def asked_wait(response):
+    """The seconds a busy service asks to wait in Retry-After, at most MOST_WAIT, or 0."""
+    text = str((getattr(response, "headers", None) or {}).get("Retry-After", "")).strip()
+    return min(int(text), MOST_WAIT) if text.isdigit() else 0
+
+
+class Patient:
+    """
+    A service that needs no login, asked again after a wait when it is busy or the network
+    drops. It counts its retries. The last answer is returned as it came, so a service that
+    stays busy still fails where it is read.
+    """
+
+    def __init__(self, http, sleep=time.sleep, waits=CATALOGUE_WAITS):
+        self.http = http
+        self.sleep = sleep
+        self.waits = waits
+        self.retries = 0
+
+    def get(self, url, **keywords):
+        for attempt in range(len(self.waits) + 1):
+            last = attempt == len(self.waits)
+            wait = self.waits[attempt] if not last else 0
+            try:
+                response = self.http.get(url, **keywords)
+            except (requests.ConnectionError, requests.Timeout):
+                if last:
+                    raise
+            else:
+                if response.status_code not in TRY_AGAIN or last:
+                    return response
+                wait = max(wait, asked_wait(response))
+            self.retries += 1
+            self.sleep(wait)
+        raise AssertionError("not reached")

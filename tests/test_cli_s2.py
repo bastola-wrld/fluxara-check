@@ -41,12 +41,13 @@ def clock(*moments):
     return lambda: waiting.pop(0)
 
 
-def run_s2(tmp_path, sites, http):
+def run_s2(tmp_path, sites, http, waited=None):
     tmp_path.mkdir(parents=True, exist_ok=True)
     path = tmp_path / "sites.csv"
     path.write_text(sites, encoding="utf-8")
     out_dir = tmp_path / "data"
-    code = main(["s2", str(path), "--out", str(out_dir)], http=http, clock=clock(STARTED, FINISHED))
+    sleep = (lambda seconds: waited.append(seconds)) if waited is not None else (lambda _: None)
+    code = main(["s2", str(path), "--out", str(out_dir)], http=http, clock=clock(STARTED, FINISHED), sleep=sleep)
     return code, path, out_dir / "runs" / "20261223T150001Z"
 
 
@@ -240,9 +241,12 @@ def test_the_same_answers_give_the_same_table(tmp_path):
 # When something is wrong
 
 def test_s2_says_so_when_the_catalogue_fails(tmp_path, capsys):
-    http = FakeHTTP([FakeResponse(load_fixture("s2_small_page1.json")), FakeResponse({}, status=503)])
-    code, _, run_dir = run_s2(tmp_path, THREE_SITES, http)
+    busy = [FakeResponse({}, status=503) for _ in range(5)]  # the first answer and 4 more tries
+    http = FakeHTTP([FakeResponse(load_fixture("s2_small_page1.json")), *busy])
+    waited = []
+    code, _, run_dir = run_s2(tmp_path, THREE_SITES, http, waited)
     assert code == 1
+    assert waited == [5, 15, 30, 60]
     captured = capsys.readouterr()
     assert captured.out == ""
     assert captured.err.splitlines() == [
@@ -294,3 +298,14 @@ def test_help_names_every_command(capsys):
         main(["--help"])
     assert stopped.value.code == 0
     assert "{sites,emit,s2,fetch,report}" in capsys.readouterr().out
+
+
+def test_a_busy_catalogue_is_asked_again_and_the_run_goes_on(tmp_path, capsys):
+    busy = FakeResponse({}, status=429, headers={"Retry-After": "20"})
+    pages = [FakeResponse(load_fixture(f"s2_small_page{n}.json")) for n in (1, 2)]
+    http = FakeHTTP([busy, pages[0], pages[1], FakeResponse(LAST_PAGE), *([FakeResponse(LAST_PAGE)] * 4)])
+    waited = []
+    code, _, run_dir = run_s2(tmp_path, THREE_SITES, http, waited)
+    assert code == 0
+    assert waited == [20]
+    assert (run_dir / "s2_images.csv").exists()

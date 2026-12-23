@@ -142,7 +142,9 @@ What `fetch` says:
   ground, as a flame can be. Hot spots and 100 m around them are left out of the comparison
   and counted.
 * The comparison picture is `mbmp_file` in `squares`: negative is darker in band 12.
-* Each download is tried again up to three times when the network drops.
+* Each download is tried again up to three times when the network drops. A catalogue search
+  that gets the answer busy (429) or a server error is tried again up to four times, after
+  5, 15, 30 and 60 seconds or the longer wait the catalogue asks for, at most 2 minutes.
 
 What `report` does:
 

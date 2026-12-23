@@ -3,7 +3,7 @@
 One line for each choice. A decision is changed by adding a new line, never by editing an
 old one.
 
-D-001 to D-049 were proposed by Claude on 23 December 2026. Committing this file means the
+D-001 to D-050 were proposed by Claude on 23 December 2026. Committing this file means the
 owner accepts them. Strike any he does not accept before the first commit.
 
 | No | Date | Decision | Why |
@@ -57,3 +57,4 @@ owner accepts them. Strike any he does not accept before the first commit.
 | D-047 | 2026-12-23 | The report gives the site, NASA's plume list, the days EMIT looked, the Sentinel 2 passes and their verdicts, each comparison with its noise and biggest bright patch, and hot spots. It ends with what it does not show: no amount, no source, no small plume, no other day, limits not yet checked. A test keeps out words that accuse or overclaim, such as leak, prove and first | The product reports observations and never accuses. NASA reviews each candidate by hand before it lists a plume complex, but its list is still a reference and not ground truth |
 | D-048 | 2026-12-23 | The report prints "Contains modified Copernicus Sentinel data" with the years of the images it used, the DOI of the EMIT plume product, the paper of the comparison method, and that neither the European Union nor NASA has reviewed or endorsed it | The Copernicus licence asks for that line where Sentinel data was modified, and the comparison changes the data. NASA asks that its data set be cited |
 | D-049 | 2026-12-23 | The report is Markdown, report.md in its own run folder, with a run record that names the runs it read, their commits, their table hashes and the hash of the report | Plain text can be read, compared and checked, and can be turned into a PDF later |
+| D-050 | 2026-12-23 | A catalogue search that gets 429 or a server error, or loses the network, is tried again up to four times, after 5, 15, 30 and 60 seconds, or after the wait the catalogue asks for in Retry-After, at most 120 seconds. fetch counts these retries in catalogue_retries | On 23 December 2026 a fetch run of 18 images over the Stanford test site got 429 Too Many Requests for 10 Level-2A searches in a row, so 10 squares, among them the release of 7.36 t/h, were not judged and not compared |
