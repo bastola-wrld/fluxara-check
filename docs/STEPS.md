@@ -122,6 +122,20 @@ committed straight to main. From step 4 on every step has its own branch and pul
   versions of the code. Two fetch runs gave different answers for the same square, so the
   report only takes runs made from committed code by code that has every step it needs.
 
+## Step 9: checked against known releases (in progress)
+
+* Branch: `step-9-limit`
+* Test data: the Stanford controlled releases of October and November 2021 near
+  Ehrenberg, Arizona, with the metered rate of each Sentinel 2 overpass (Sherwin et al.
+  2023, doi:10.1038/s41598-023-30761-2).
+* First real check, 23 December 2026: the comparison of step 7 found none of the three
+  releases it could compare (1.38, 3.52 and 5.09 t/h), against a clean pass from before the
+  releases. The pictures show a narrow streak a few pixels south west of the stack on the
+  release days, at 2 to 4 times the noise, which the limits of 30 pixels at 3 times the noise
+  cannot count.
+* Found on the way: 10 of the 18 squares were not judged because the catalogue answered 429
+  Too Many Requests. Catalogue searches are now tried again (D-050).
+
 ## How a step is done
 
 1. A probe on the owner's Mac asks the real service, and its answers are kept.

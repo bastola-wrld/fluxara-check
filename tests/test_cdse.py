@@ -181,3 +181,61 @@ def test_endless_redirects_stop():
     service = Service(logins=[token()], files=[loop] * cdse.MOST_HOPS)
     with pytest.raises(cdse.FetchError, match="more than 6 redirects"):
         copernicus(service).get(FILE)
+
+
+class Status:
+    def __init__(self, status, headers=None):
+        self.status_code = status
+        self.headers = headers or {}
+
+
+class Queue:
+    def __init__(self, answers):
+        self.answers = list(answers)
+        self.asked = 0
+
+    def get(self, url, **keywords):
+        self.asked += 1
+        answer = self.answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+
+def patient(answers):
+    waited = []
+    return cdse.Patient(Queue(answers), waited.append), waited
+
+
+def test_a_busy_service_is_asked_again_after_the_waits():
+    service, waited = patient([Status(429), Status(503), Status(200)])
+    assert service.get("https://stac.dataspace.copernicus.eu/v1/search").status_code == 200
+    assert (waited, service.retries) == ([5, 15], 2)
+
+
+def test_the_wait_the_service_asks_for_is_kept_up_to_two_minutes():
+    service, waited = patient([Status(429, {"Retry-After": "40"}), Status(429, {"Retry-After": "999"}), Status(429, {"Retry-After": "soon"}), Status(200)])
+    assert service.get("https://x").status_code == 200
+    assert waited == [40, 120, 30]
+
+
+def test_a_service_that_stays_busy_gives_its_last_answer():
+    service, waited = patient([Status(429)] * 5)
+    assert service.get("https://x").status_code == 429
+    assert (waited, service.retries, service.http.asked) == ([5, 15, 30, 60], 4, 5)
+
+
+def test_a_lost_connection_is_tried_again_and_the_last_one_is_raised():
+    service, waited = patient([requests.ConnectionError("gone"), Status(200)])
+    assert service.get("https://x").status_code == 200
+    assert waited == [5]
+    service, _ = patient([requests.Timeout("slow")] * 5)
+    with pytest.raises(requests.Timeout):
+        service.get("https://x")
+
+
+@pytest.mark.parametrize("status", [200, 400, 404])
+def test_an_answer_that_is_not_busy_is_not_asked_again(status):
+    service, waited = patient([Status(status)])
+    assert service.get("https://x").status_code == status
+    assert (waited, service.retries) == ([], 0)

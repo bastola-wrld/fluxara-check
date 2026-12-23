@@ -10,7 +10,7 @@ import rasterio
 import requests
 
 from fluxara_check import __version__, mbmp, report
-from fluxara_check.cdse import Copernicus, FetchError, LoginError, read_env
+from fluxara_check.cdse import Copernicus, FetchError, LoginError, Patient, read_env
 from fluxara_check.coverage import check_emit_record, check_emit_scenes, check_s2_images
 from fluxara_check.emit import (
     NASA_SEARCH_URL,
@@ -436,13 +436,14 @@ def describe_images(site, check, images, unread):
     return lines
 
 
-def run_s2(path, out_dir, http, out, clock=utc_now):
+def run_s2(path, out_dir, http, out, clock=utc_now, sleep=time.sleep):
     """
     For every site, ask the Copernicus catalogue which Sentinel 2 images it holds.
     Saves the catalogue's raw pages, one table and a run record in a new run folder, and
     prints a short summary.
     """
     sites = read_sites(path)
+    http = Patient(http, sleep)
     started = clock()
     today = started.date()
     run_dir = start_run(out_dir, started)
@@ -696,6 +697,7 @@ def run_fetch(path, newest, limit, out_dir, http, out, clock=utc_now, sleep=time
     """
     sites = read_sites(path)
     copernicus = Copernicus(http, read_env(env_path), clock, sleep)
+    http = Patient(http, sleep)  # the catalogue: no login, asked again when busy
     started = clock()
     today = started.date()
     run_dir = start_run(out_dir, started)
@@ -787,6 +789,7 @@ def run_fetch(path, newest, limit, out_dir, http, out, clock=utc_now, sleep=time
             "fewest_kept": mbmp.FEWEST_KEPT,
             "logins": copernicus.logins,
             "retries": copernicus.retries,
+            "catalogue_retries": http.retries,
         },
         "sites": site_records,
         "tables": {"squares": {"file": table.name, "sha256": table_hash, "rows": len(rows)}},
@@ -914,7 +917,7 @@ def main(argv=None, http=None, clock=utc_now, sleep=time.sleep, env_path=".env")
             if args.command == "emit":
                 run_emit(args.path, args.radius_km, args.out, session, sys.stdout, clock)
             elif args.command == "s2":
-                run_s2(args.path, args.out, session, sys.stdout, clock)
+                run_s2(args.path, args.out, session, sys.stdout, clock, sleep)
             else:
                 run_fetch(args.path, args.newest, args.limit, args.out, session, sys.stdout, clock, sleep, env_path)
     except FileNotFoundError as error:

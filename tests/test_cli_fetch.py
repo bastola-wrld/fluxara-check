@@ -75,6 +75,7 @@ class Copernicus:
         self.logins = 0
         self.downloads = []
         self.lose_first_download = False
+        self.busy_l2a = 0  # this many Level-2A searches answer 429 first
 
     def post(self, url, **keywords):
         self.logins += 1
@@ -85,6 +86,9 @@ class Copernicus:
             assert "Authorization" not in keywords["headers"]  # the catalogue needs no login
             params = keywords.get("params") or {}
             if params.get("collections") == "sentinel-2-l2a":
+                if self.busy_l2a:
+                    self.busy_l2a -= 1
+                    return FakeResponse({}, status=429)
                 self.l2a_searches += 1
                 first, last = params["datetime"].split("/")
                 same = [f for f in self.level_1c if first <= f["properties"]["datetime"][:19] + "Z" <= last]
@@ -235,6 +239,7 @@ def test_fetch_writes_a_run_record_without_any_secret(tmp_path, band, clear):
         "fewest_kept": 0.5,
         "logins": 1,
         "retries": 0,
+        "catalogue_retries": 0,
     }
     assert (record["sites"][0]["chosen"], record["sites"][0]["failed"]) == (3, 0)
     assert record["tables"]["squares"]["rows"] == 3
@@ -434,3 +439,15 @@ def test_an_earlier_image_is_judged_and_fetched_only_once(tmp_path, band, clear)
     assert asked == 4
     assert reference_row(service, login, site, earlier, known, tmp_path / "squares", tmp_path / "raw") is first
     assert len(service.downloads) == asked
+
+
+def test_a_busy_catalogue_does_not_leave_squares_not_judged(tmp_path, band, clear, capsys):
+    # The real case of 23 Dec 2026: 10 Level-2A searches in a row answered 429.
+    service = Copernicus(band, clear)
+    service.busy_l2a = 3
+    code, run_dir = run_fetch(tmp_path / "run", service, "--newest")
+    assert code == 0
+    assert "Usable passes: 1 of 1" in capsys.readouterr().out
+    record = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+    assert record["fetch"]["catalogue_retries"] == 3
+    assert {row["verdict"] for row in squares_of(run_dir).values()} == {"usable"}
