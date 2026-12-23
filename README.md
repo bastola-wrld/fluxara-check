@@ -52,7 +52,8 @@ and `s2` prints lines like these, with all the days on one line:
         2025-09-11, 2025-09-13, 2025-09-16, 2025-09-18, 2025-09-20 and 4 more
       In the catalogue: 28 images in 2 tiles (13SGR, 14SKA)
 
-Every run gets its own folder and never overwrites an older one. An `emit` run:
+Every run gets its own folder and never overwrites an older one. A run that starts in the
+same second as an earlier one gets `-2`, `-3` and so on after the time. An `emit` run:
 
     data/runs/20261223T130501Z/
         emit_looks.csv     one line for each time EMIT looked at a site

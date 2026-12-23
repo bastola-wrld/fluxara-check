@@ -398,3 +398,15 @@ def test_a_pass_compared_with_three_earlier_passes_names_them_all(tmp_path):
     assert "  * Hot spot on 2025-09-23, 2025-09-18, 2024-12-30: 2 pixels brighter in band 12 than in band 11," in text
     assert "* Contains modified Copernicus Sentinel data 2024, 2025." in text  # the year of every image used
     assert "With several earlier passes, the middle value of their changes is used, pixel by pixel." in text
+
+
+def test_a_bright_patch_of_one_pixel_is_one_pixel(tmp_path):
+    # The real report of 23 Dec 2026 said "biggest bright patch 1 pixels".
+    runs = tmp_path / "runs"
+    make_emit(runs, "20261223T193628Z")
+    rows = copy.deepcopy(SQUARES)
+    rows[0]["bright_patch_pixels"] = "1"
+    make_fetch(runs, "20261223T192834Z", rows=rows)
+    text, _ = write(runs)
+    assert "no dark patch near the site (noise 0.0166, biggest bright patch 1 pixel)" in text
+    assert "## Comparison with earlier passes" in text.splitlines()

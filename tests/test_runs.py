@@ -17,8 +17,22 @@ def test_a_run_gets_its_own_folder_named_by_the_time(tmp_path):
 
 
 def test_a_run_folder_is_never_used_twice(tmp_path):
+    # The real case of 23 Dec 2026: emit and report started in the same second.
+    first = start_run(tmp_path, STARTED)
+    (first / "run.json").write_text("{}", encoding="utf-8")
+    second = start_run(tmp_path, STARTED)
+    third = start_run(tmp_path, STARTED)
+    assert (first.name, second.name, third.name) == ("20261223T130501Z", "20261223T130501Z-2", "20261223T130501Z-3")
+    assert (first / "run.json").read_text(encoding="utf-8") == "{}"  # the earlier run is not touched
+    later = start_run(tmp_path, STARTED.replace(second=2))
+    assert sorted(path.name for path in (tmp_path / "runs").iterdir()) == [first.name, second.name, third.name, later.name]
+
+
+def test_too_many_runs_in_one_second_are_refused(tmp_path, monkeypatch):
+    monkeypatch.setattr("fluxara_check.runs.MOST_RUNS_PER_SECOND", 2)
     start_run(tmp_path, STARTED)
-    with pytest.raises(FileExistsError):
+    start_run(tmp_path, STARTED)
+    with pytest.raises(FileExistsError, match="2 runs already started at 20261223T130501Z"):
         start_run(tmp_path, STARTED)
 
 

@@ -149,7 +149,13 @@ committed straight to main. From step 4 on every step has its own branch and pul
   up to three earlier passes (D-052), and that patch fell to 4 pixels.
 * What it found: the release of 7.36 t/h; none of 5.09, 3.52, 1.67 and 1.38 t/h. The report
   says so, and passes over fetch runs made with the old limits.
-* Still to do in this step: check the limits on releases they were not set on.
+* Third real check, from committed code d4782e0: the report of the test site says dark patch
+  near the site on 19 October, 47 pixels 20 m from the stack, against the middle of 14 October,
+  9 October and 29 September, and no dark patch on the 10 other compared passes.
+* Found on the way: emit took under a second for a period before EMIT's record, and the report
+  started in the same second crashed on the taken folder name. Such a run now gets -2 after the
+  time (D-053). The report also said "1 pixels"; it now says "1 pixel".
+* Still to do: check the limits on releases they were not set on.
 
 ## How a step is done
 

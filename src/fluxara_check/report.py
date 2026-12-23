@@ -218,7 +218,7 @@ def fetch_part(run_dir, record, site_id):
     lines.append("")
     lines.append("A pass is judged by ESA's scene classes in the middle 1 km around the site. A pass gets")
     lines.append("the worst verdict of its squares.")
-    lines += ["", "## Comparison with an earlier pass", ""]
+    lines += ["", "## Comparison with earlier passes", ""]
     usable = [row for row in squares if row["verdict"] == "usable"]
     if not usable:
         lines.append("No square was usable, so nothing was compared.")
@@ -231,10 +231,10 @@ def fetch_part(run_dir, record, site_id):
             text += (
                 f": {row['patch_pixels']} pixels, {row['patch_distance_m']} m from the site, band 12 on average"
                 f" {abs(float(row['patch_strength'])) * 100:.1f} percent darker (noise {row['noise']}, biggest bright patch"
-                f" {row['bright_patch_pixels']} pixels)"
+                f" {count_text(int(row['bright_patch_pixels']), 'pixel')})"
             )
         elif row["comparison"] == "no dark patch near the site":
-            text += f" (noise {row['noise']}, biggest bright patch {row['bright_patch_pixels']} pixels)"
+            text += f" (noise {row['noise']}, biggest bright patch {count_text(int(row['bright_patch_pixels']), 'pixel')})"
         else:
             text += f" ({row['compare_problem']})"
         lines.append(text)
