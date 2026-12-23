@@ -82,6 +82,24 @@ committed straight to main. From step 4 on every step has its own branch and pul
   the square had none, and two tiles of one pass in Algeria said 42 and 93 percent cloud over
   the same place.
 
+## Step 7: a dark patch near the site, or not
+
+* Branch: `step-7-mbmp`
+* Command: `fluxara-check fetch`, which now compares every usable square
+* Adds: each usable square compared with the newest usable earlier pass of the same tile
+  and orbit (MBMP, Varon et al. 2021). Cloud, shadow, water and snow are left out over the
+  whole square, hot spots such as flames are found, left out and listed, and a pixel only
+  counts as dark where band 11 stayed the same. The result is a dark patch near the site,
+  no dark patch near the site, or not compared with the reason.
+* Files: `mbmp.py`, `cli.py`, tests for both.
+* Decisions: D-034 to D-041.
+* Tests: 333.
+* Probe, 23 December 2026, first demo site, September 2025: 9 of 12 passes usable, the two
+  tiles of each pass gave the same numbers, no dark patch at the site on 21 or 23 September
+  around EMIT's plume of 22 September, and a hot spot 391 m from the site on 21 September
+  with band 12 at 1.44 times band 11. Fields and irrigation circles made most of the
+  strongly negative pixels.
+
 ## How a step is done
 
 1. A probe on the owner's Mac asks the real service, and its answers are kept.

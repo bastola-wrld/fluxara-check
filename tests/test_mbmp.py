@@ -1,0 +1,193 @@
+"""
+Tests for the comparison of two passes. The squares are made up, with the levels of the real
+squares of the first demo site read on 23 Dec 2026: band 11 near 4800, band 12 near 0.78 of
+band 11, a spread of about 1.5 percent, and the hot pixel of 21 Sep 2025.
+"""
+import numpy
+import pytest
+
+from fluxara_check import mbmp
+
+SIZE = 200
+SITE = 100  # the site pixel of a square of 200, as cut_square cuts it
+
+
+def ground(seed):
+    """A clear square: band 11, band 12 and scene class 5 (not vegetated) everywhere."""
+    rng = numpy.random.default_rng(seed)
+    b11 = 4800 * (1 + 0.015 * rng.standard_normal((SIZE, SIZE)))
+    b12 = 0.78 * b11 * (1 + 0.015 * rng.standard_normal((SIZE, SIZE)))
+    return {"b11": b11, "b12": b12, "scl": numpy.full((SIZE, SIZE), 5, dtype="uint8")}
+
+
+def with_patch(square, top, left, size=6, loss=0.10):
+    """Band 12 loses this share of its light in a block, as methane would make it."""
+    square["b12"][top:top + size, left:left + size] *= 1 - loss
+    return square
+
+
+def test_two_plain_passes_show_no_dark_patch():
+    facts = mbmp.compare(ground(1), ground(2), SITE, SITE)
+    assert facts["comparison"] == "no dark patch near the site"
+    assert facts["kept_pct"] == 100.0
+    assert facts["hot_pixels_target"] == facts["hot_pixels_reference"] == 0
+    assert facts["hot_nearest_m"] is None
+    assert 0.015 < facts["noise"] < 0.03
+    assert facts["patch_pixels"] is None
+    assert facts["compare_problem"] is None
+    assert facts["picture"].shape == (SIZE, SIZE)
+
+
+def test_a_patch_at_the_site_is_found_with_its_size_strength_and_distance():
+    facts = mbmp.compare(with_patch(ground(1), 98, 98), ground(2), SITE, SITE)
+    assert facts["comparison"] == "dark patch near the site"
+    assert 25 <= facts["patch_pixels"] <= 36
+    assert -0.13 < facts["patch_strength"] < -0.08
+    assert facts["patch_lowest"] < facts["patch_strength"]
+    assert facts["patch_distance_m"] == 0
+
+
+def test_a_patch_just_inside_one_km_counts_and_one_further_out_does_not():
+    inside = mbmp.compare(with_patch(ground(1), 100, 148), ground(2), SITE, SITE)
+    assert inside["comparison"] == "dark patch near the site"
+    assert inside["patch_distance_m"] == 960
+    outside = mbmp.compare(with_patch(ground(1), 100, 160), ground(2), SITE, SITE)
+    assert outside["comparison"] == "no dark patch near the site"
+    assert outside["dark_pixels"] >= 30
+
+
+def test_a_patch_smaller_than_five_pixels_does_not_count():
+    facts = mbmp.compare(with_patch(ground(1), 99, 99, size=2, loss=0.2), ground(2), SITE, SITE)
+    assert facts["comparison"] == "no dark patch near the site"
+    assert facts["dark_pixels"] >= 4
+
+
+def test_the_hot_spot_of_21_september_on_the_earlier_pass_is_left_out_and_counted():
+    reference = ground(2)
+    reference["b11"][108, 89], reference["b12"][108, 89] = 6638, 9580
+    reference["b11"][109, 90], reference["b12"][109, 90] = 8000, 13487
+    for row, col in ((107, 88), (108, 90), (110, 91)):  # warm pixels around the flame
+        reference["b11"][row, col] *= 1.3
+        reference["b12"][row, col] *= 1.6
+    facts = mbmp.compare(ground(1), reference, SITE, SITE)
+    assert facts["hot_pixels_reference"] == 2
+    assert facts["hot_pixels_target"] == 0
+    assert facts["hot_nearest_m"] == round(((109 - SITE) ** 2 + (90 - SITE) ** 2) ** 0.5 * 20)  # the nearer of the two
+    assert facts["comparison"] == "no dark patch near the site"
+    assert numpy.isnan(facts["picture"][108, 89])
+
+
+def test_the_same_flame_would_have_looked_like_a_strong_patch_without_the_hot_spot_rule(monkeypatch):
+    reference = ground(2)
+    reference["b11"][100:103, 100:103] *= 1.38
+    reference["b12"][100:103, 100:103] *= 2.6
+    monkeypatch.setattr(mbmp, "HOT_FACTOR", 1000.0)
+    monkeypatch.setattr(mbmp, "B11_SIGMAS", 1000.0)
+    facts = mbmp.compare(ground(1), reference, SITE, SITE)
+    assert facts["comparison"] == "dark patch near the site"
+    assert facts["patch_lowest"] < -0.4
+
+
+def test_a_bright_roof_is_not_a_hot_spot():
+    target = ground(1)
+    target["b11"][100, 100], target["b12"][100, 100] = 12000, 8000  # twice as bright as the ground, but band 12 below band 11
+    facts = mbmp.compare(target, ground(2), SITE, SITE)
+    assert facts["hot_pixels_target"] == 0
+
+
+def test_a_field_where_both_bands_changed_is_not_a_patch():
+    target = ground(1)
+    target["b11"][95:110, 95:110] *= 0.7
+    target["b12"][95:110, 95:110] *= 0.6
+    facts = mbmp.compare(target, ground(2), SITE, SITE)
+    assert facts["comparison"] == "no dark patch near the site"
+
+
+def test_cloud_over_a_patch_hides_it():
+    target = with_patch(ground(1), 98, 98)
+    target["scl"][90:110, 90:110] = 9
+    facts = mbmp.compare(target, ground(2), SITE, SITE)
+    assert facts["comparison"] == "no dark patch near the site"
+    assert facts["kept_pct"] == 99.0
+
+
+@pytest.mark.parametrize("scene_class", [0, 1, 3, 6, 8, 9, 10, 11])
+def test_every_class_that_is_not_ground_is_left_out(scene_class):
+    reference = ground(2)
+    reference["scl"][:, :10] = scene_class
+    facts = mbmp.compare(ground(1), reference, SITE, SITE)
+    assert facts["kept_pct"] == 95.0
+
+
+def test_pixels_without_data_are_left_out():
+    target = ground(1)
+    target["b12"][:20, :] = 0
+    assert mbmp.compare(target, ground(2), SITE, SITE)["kept_pct"] == 90.0
+
+
+def test_too_little_clear_ground_is_not_compared():
+    reference = ground(2)
+    reference["scl"][:101, :] = 8
+    facts = mbmp.compare(ground(1), reference, SITE, SITE)
+    assert facts["comparison"] == "not compared"
+    assert facts["compare_problem"] == "only 49.5 percent of the square is clear ground in both passes"
+    assert facts["noise"] is None
+    assert numpy.isnan(facts["picture"]).all()
+
+
+def test_exactly_half_clear_ground_is_compared():
+    reference = ground(2)
+    reference["scl"][:100, :] = 8
+    assert mbmp.compare(ground(1), reference, SITE, SITE)["comparison"] == "no dark patch near the site"
+
+
+def test_squares_of_different_sizes_are_refused():
+    small = ground(2)
+    small["scl"] = small["scl"][:100]
+    with pytest.raises(ValueError, match="differ in size"):
+        mbmp.compare(ground(1), small, SITE, SITE)
+
+
+def test_the_fit_gives_the_factor_between_the_bands():
+    b11 = numpy.array([[1000.0, 2000.0], [3000.0, 4000.0]])
+    change, c = mbmp.single_pass(b11, 0.8 * b11, numpy.ones((2, 2), dtype=bool))
+    assert c == pytest.approx(0.8)
+    assert numpy.allclose(change, 0)
+
+
+def test_the_fit_leaves_out_pixels_not_used():
+    b11 = numpy.array([[1000.0, 2000.0], [3000.0, 4000.0]])
+    b12 = 0.8 * b11
+    b12[0, 0] = 99999
+    used = numpy.array([[False, True], [True, True]])
+    change, c = mbmp.single_pass(b11, b12, used)
+    assert c == pytest.approx(0.8)
+    assert numpy.isnan(change[0, 0])
+
+
+def test_robust_noise_ignores_a_few_wild_values():
+    values = numpy.concatenate([numpy.random.default_rng(3).standard_normal(10000) * 0.02, numpy.full(500, 5.0)])
+    assert 0.019 < mbmp.robust_noise(values) < 0.023
+    assert numpy.isnan(mbmp.robust_noise(numpy.array([])))
+
+
+def test_grow_reaches_corners_and_stops_at_the_edge():
+    mask = numpy.zeros((7, 7), dtype=bool)
+    mask[0, 0] = mask[4, 4] = True
+    grown = mbmp.grow(mask, 2)
+    assert grown[2, 2] and grown[6, 6] and grown[2, 6] and grown[0, 2]
+    assert not grown[0, 3] and not grown[3, 0] and not grown[6, 1]
+    assert grown.sum() == 9 + 25 - 1
+
+
+def test_patches_join_pixels_that_touch_by_a_corner():
+    mask = numpy.zeros((5, 5), dtype=bool)
+    mask[0, 0] = mask[1, 1] = mask[2, 2] = True
+    mask[0, 4] = True
+    groups = sorted(mbmp.patches(mask), key=len)
+    assert [len(group) for group in groups] == [1, 3]
+    assert sorted(groups[1]) == [(0, 0), (1, 1), (2, 2)]
+
+
+def test_nearest_m_counts_pixels_of_20_m():
+    assert mbmp.nearest_m([(103, 104), (100, 130)], 100, 100) == 100.0

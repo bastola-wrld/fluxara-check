@@ -10,10 +10,18 @@ import pytest
 import rasterio
 import requests
 from fakes import FIXTURES, FakeResponse, load_fixture
-from s2_files import band_file, scl_file
+from s2_files import band_file, pixel_values, scl_file
 
 from fluxara_check import sentinel2
-from fluxara_check.cli import SQUARE_COLUMNS, choose, main
+from fluxara_check.cdse import Copernicus as Login
+from fluxara_check.cli import (
+    SQUARE_COLUMNS,
+    choose,
+    earlier_images,
+    main,
+    reference_row,
+)
+from fluxara_check.sites import Site
 
 HEADER = "site_id,latitude,longitude,start,end\n"
 SITES = HEADER + (
@@ -51,9 +59,13 @@ def level_2a_like(image):
 class Copernicus:
     """The catalogue gives the two real pages. The download host gives made up files."""
 
-    def __init__(self, band, scl, broken=()):
-        self.pages = [FakeResponse(load_fixture(f"s2_small_page{n}.json")) for n in (1, 2)] + [FakeResponse(LAST_PAGE)]
-        self.level_1c = load_fixture("s2_small_page1.json")["features"] + load_fixture("s2_small_page2.json")["features"]
+    def __init__(self, band, scl, broken=(), one_orbit=False):
+        pages = [load_fixture(f"s2_small_page{n}.json") for n in (1, 2)]
+        if one_orbit:  # made up: the pass of 2026-12-21 moved to the orbit of 2026-12-23
+            for feature in pages[1]["features"]:
+                feature["properties"]["sat:relative_orbit"] = 22
+        self.pages = [FakeResponse(page) for page in pages] + [FakeResponse(LAST_PAGE)]
+        self.level_1c = pages[0]["features"] + pages[1]["features"]
         self.band = band
         self.scl = scl
         self.l2a_searches = 0
@@ -91,7 +103,7 @@ class Copernicus:
         if "/scl/" in url:
             return Bytes(self.scl(url) if callable(self.scl) else self.scl)
         if "MTD_TL.xml" not in url:
-            return Bytes(self.band)
+            return Bytes(self.band(url) if callable(self.band) else self.band)
         # The short metadata file with the time moved to this image: 503.6 s after the start
         # of the recording, as in the real file of 2026-12-21.
         start = datetime.strptime(re.search(r"_(\d{8}T\d{6})_N", url).group(1), "%Y%m%dT%H%M%S")
@@ -128,8 +140,20 @@ def clear(tmp_path):
     return classes(tmp_path, "clear", 5)  # not vegetated
 
 
-def image(day, tile, platform="sentinel-2b"):
-    return {"sensed_at": datetime.fromisoformat(f"{day}T10:23:39+00:00"), "platform": platform, "tile": tile, "product_id": f"{day}_{tile}"}
+def image(day, tile, platform="sentinel-2b", orbit=65):
+    return {
+        "sensed_at": datetime.fromisoformat(f"{day}T10:23:39+00:00"), "platform": platform, "tile": tile,
+        "product_id": f"{day}_{tile}", "relative_orbit": orbit,
+    }
+
+
+def test_earlier_images_are_the_same_tile_and_orbit_newest_first_and_at_most_six():
+    days = [f"2026-12-{day:02d}" for day in range(1, 23, 2)]
+    images = [image(day, "32SKA") for day in days] + [image("2026-12-21", "31SGR"), image("2026-12-20", "32SKA", orbit=22)]
+    target = image("2026-12-23", "32SKA")
+    found = earlier_images(images + [target], target)
+    assert [str(i["sensed_at"].date()) for i in found] == days[::-1][:6]
+    assert earlier_images(images, image("2026-12-01", "32SKA")) == []
 
 
 def test_choose_takes_every_tile_of_the_newest_pass_or_the_newest_images():
@@ -148,7 +172,7 @@ def test_fetch_newest_cuts_the_squares_of_the_newest_pass(tmp_path, band, clear,
     assert len(service.downloads) == 8  # metadata, band 11, band 12 and scene classes of two tiles
     assert service.l2a_searches == 2
     lines = capsys.readouterr().out.splitlines()
-    assert lines[:7] == [
+    assert lines[:5] + lines[8:10] == [
         "hassi: 2026-10-01 to 2026-12-31, 92 days",
         "  Squares cut from 2 of 4 images in the catalogue: 2026-12-23",
         "  Seen 8.4 to 8.4 minutes after the recording started",
@@ -157,7 +181,12 @@ def test_fetch_newest_cuts_the_squares_of_the_newest_pass(tmp_path, band, clear,
         "to-come: 2027-01-01 to 2027-03-31, 90 days",
         "  Sentinel 2 has no image: days after 2026-12-23 had not happened when this run was made",
     ]
-    assert "A usable square is not a search for methane" in "\n".join(lines)
+    assert lines[5:8] == [
+        "  Compared with an earlier pass of the same tile and orbit:",
+        "    2026-12-23 32SKA: not compared (no earlier image of the same tile and orbit in the period)",
+        "    2026-12-23 31SGR: not compared (no earlier image of the same tile and orbit in the period)",
+    ]
+    assert "Neither names a source." in "\n".join(lines)
 
     with (run_dir / "s2_squares.csv").open(encoding="utf-8", newline="") as handle:
         rows = list(csv.DictReader(handle))
@@ -170,6 +199,7 @@ def test_fetch_newest_cuts_the_squares_of_the_newest_pass(tmp_path, band, clear,
     assert first["b12_file"] == "site_0001/S2C_MSIL1C_20261223T101431_N0513_R022_T31SGR_20261223T120816_B12.tif"
     assert first["l2a_product_id"] == "S2C_MSIL2A_20261223T101431_N0513_R022_T31SGR_20261223T120816"
     assert (first["verdict"], first["clear_pct"], first["cloud_pct"], first["judge_problem"]) == ("usable", "100.0", "0.0", "")
+    assert (first["comparison"], first["reference_product_id"], first["mbmp_file"]) == ("not compared", "", "")
     with rasterio.open(run_dir / "squares" / first["b12_file"]) as square:
         assert (square.width, square.height) == (200, 200)
     kept = sorted(path.name for path in (run_dir / "squares" / "site_0001").iterdir())
@@ -191,6 +221,18 @@ def test_fetch_writes_a_run_record_without_any_secret(tmp_path, band, clear):
         "judged_pixels": 50,
         "cloud_limit": 0.05,
         "water_limit": 0.5,
+        "compared_with": "the newest usable earlier image of the same tile and orbit in the period",
+        "comparison_method": "MBMP after Varon et al. 2021, doi:10.5194/amt-14-2771-2021",
+        "most_reference_tries": 6,
+        "kept_classes": [2, 4, 5, 7],
+        "hot_ratio": 1.0,
+        "hot_factor": 2.0,
+        "hot_grow_pixels": 2,
+        "dark_sigmas": 3.0,
+        "b11_sigmas": 3.0,
+        "smallest_patch_pixels": 5,
+        "near_m": 1000.0,
+        "fewest_kept": 0.5,
         "logins": 1,
         "retries": 0,
     }
@@ -285,3 +327,96 @@ def test_a_square_with_two_matching_level_2a_images_is_not_judged(tmp_path, band
     assert code == 0
     out = capsys.readouterr().out
     assert "Note: 2 squares not judged: 2 Level-2A images match this square" in out
+
+
+def squares_of(run_dir):
+    with (run_dir / "s2_squares.csv").open(encoding="utf-8", newline="") as handle:
+        return {(row["sensed_at"][:10], row["tile"]): row for row in csv.DictReader(handle)}
+
+
+def test_the_newest_pass_is_compared_with_the_earlier_pass_of_its_orbit(tmp_path, band, clear, capsys):
+    service = Copernicus(band, clear, one_orbit=True)
+    code, run_dir = run_fetch(tmp_path / "run", service, "--newest")
+    assert code == 0
+    assert len(service.downloads) == 16  # the two earlier squares are judged and then fetched
+    assert service.l2a_searches == 4
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[5:8] == [
+        "  Compared with an earlier pass of the same tile and orbit:",
+        "    2026-12-23 32SKA against 2026-12-21: no dark patch near the site (noise 0)",
+        "    2026-12-23 31SGR against 2026-12-21: no dark patch near the site (noise 0)",
+    ]
+    rows = squares_of(run_dir)
+    assert len(rows) == 2  # the earlier squares are kept as files, not as rows
+    row = rows[("2026-12-23", "32SKA")]
+    assert row["reference_product_id"] == "S2B_MSIL1C_20261221T102339_N0513_R065_T32SKA_20261221T135444"
+    assert row["reference_sensed_at"] == "2026-12-21T10:23:39.024000+00:00"
+    assert row["reference_tries"] == "1"
+    assert row["reference_b12_file"] == "site_0001/S2B_MSIL1C_20261221T102339_N0513_R065_T32SKA_20261221T135444_B12.tif"
+    assert (row["kept_pct"], row["dark_pixels"], row["patch_pixels"], row["compare_problem"]) == ("100.0", "0", "", "")
+    with rasterio.open(run_dir / "squares" / row["mbmp_file"]) as picture:
+        assert (picture.width, picture.height, picture.dtypes[0]) == (200, 200, "float32")
+        assert abs(float(numpy.nanmax(numpy.abs(picture.read(1))))) < 1e-6
+
+
+def test_a_darker_band_12_at_the_site_is_a_dark_patch(tmp_path, clear, capsys):
+    plain = band_file(tmp_path / "plain.jp2")
+    values = pixel_values().astype("float64")
+    values[146:152, 146:152] *= 0.9  # band 12 loses a tenth of its light right at the site
+    darker = band_file(tmp_path / "darker.jp2", values=values)
+    service = Copernicus(lambda url: darker if "20261223" in url and "_B12.jp2" in url else plain, clear, one_orbit=True)
+    code, run_dir = run_fetch(tmp_path / "run", service, "--newest")
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "    2026-12-23 32SKA against 2026-12-21: dark patch near the site (36 pixels, 0 m from the site, strength -0.0999, noise 0)" in out
+    row = squares_of(run_dir)[("2026-12-23", "32SKA")]
+    assert (row["comparison"], row["patch_pixels"], row["patch_distance_m"]) == ("dark patch near the site", "36", "0")
+    assert -0.1001 < float(row["patch_lowest"]) <= float(row["patch_strength"]) < -0.0998  # 0.1 less the rounding to whole numbers
+
+
+def test_a_cloudy_earlier_pass_is_not_used_and_its_bands_are_not_downloaded(tmp_path, band, capsys):
+    cloudy = classes(tmp_path, "cloudy", 9)
+    clear = classes(tmp_path, "clear", 5)
+    service = Copernicus(band, lambda url: cloudy if "20261221" in url else clear, one_orbit=True)
+    code, run_dir = run_fetch(tmp_path / "run", service, "--newest")
+    assert code == 0
+    assert len(service.downloads) == 10  # only the scene classes of the two earlier squares
+    out = capsys.readouterr().out
+    assert "    2026-12-23 32SKA: not compared (none of the 1 earlier image of the same tile and orbit is usable)" in out
+    row = squares_of(run_dir)[("2026-12-23", "32SKA")]
+    assert (row["comparison"], row["reference_tries"], row["reference_product_id"]) == ("not compared", "1", "")
+
+
+def test_an_earlier_square_already_fetched_is_used_again(tmp_path, band, clear, capsys):
+    service = Copernicus(band, clear, one_orbit=True)
+    code, run_dir = run_fetch(tmp_path / "run", service, "--limit", "4")
+    assert code == 0
+    assert len(service.downloads) == 16  # four squares, each fetched and judged once
+    assert service.l2a_searches == 4
+    rows = squares_of(run_dir)
+    assert rows[("2026-12-23", "31SGR")]["comparison"] == "no dark patch near the site"
+    assert rows[("2026-12-21", "31SGR")]["compare_problem"] == "no earlier image of the same tile and orbit in the period"
+
+
+def test_a_square_that_is_not_usable_is_not_compared(tmp_path, band, capsys):
+    cloudy = classes(tmp_path, "cloudy", 9)
+    service = Copernicus(band, cloudy, one_orbit=True)
+    code, run_dir = run_fetch(tmp_path / "run", service, "--newest")
+    assert code == 0
+    assert len(service.downloads) == 8  # no earlier square is looked at
+    assert "Compared with an earlier pass" not in capsys.readouterr().out
+    assert squares_of(run_dir)[("2026-12-23", "32SKA")]["compare_problem"] == "the square is cloud"
+
+
+def test_an_earlier_image_is_judged_and_fetched_only_once(tmp_path, band, clear):
+    service = Copernicus(band, clear)
+    login = Login(service, {"CDSE_USERNAME": "someone@example.org", "CDSE_PASSWORD": "x"}, lambda: STARTED, lambda _: None)
+    site = Site("hassi", 31.8, 6.0, datetime(2026, 10, 1).date(), datetime(2026, 12, 31).date())
+    earlier = sentinel2.parse_image(service.level_1c[2])
+    known = {}
+    first = reference_row(service, login, site, earlier, known, tmp_path / "squares", tmp_path / "raw")
+    assert first["verdict"] == "usable" and first["b12_file"]
+    asked = len(service.downloads)
+    assert asked == 4
+    assert reference_row(service, login, site, earlier, known, tmp_path / "squares", tmp_path / "raw") is first
+    assert len(service.downloads) == asked
