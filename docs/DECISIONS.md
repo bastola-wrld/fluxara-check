@@ -3,7 +3,7 @@
 One line for each choice. A decision is changed by adding a new line, never by editing an
 old one.
 
-D-001 to D-041 were proposed by Claude on 23 December 2026. Committing this file means the
+D-001 to D-043 were proposed by Claude on 23 December 2026. Committing this file means the
 owner accepts them. Strike any he does not accept before the first commit.
 
 | No | Date | Decision | Why |
@@ -49,3 +49,5 @@ owner accepts them. Strike any he does not accept before the first commit.
 | D-039 | 2026-12-23 | A dark patch is 5 or more dark pixels that touch, also by a corner, with one pixel within 1 km of the site. The biggest such patch is reported with its size, mean, lowest value and distance | A plume covers dozens of pixels near its source, and a single pixel can be noise. The limits are a first choice and are not yet checked against known releases |
 | D-040 | 2026-12-23 | The result of a comparison is dark patch near the site, no dark patch near the site, or not compared with the reason. Hot spots are listed as observations. Neither names a source nor says the word leak | A dark patch can come from methane or from other things, and a hot spot may be a flame. These are observations near a site |
 | D-041 | 2026-12-23 | The earlier squares are kept as files and named in the row of the square they were compared with. The comparison picture is kept as a GeoTIFF of 32 bit numbers | s2_squares.csv stays one row for each image chosen, and every number in a row can be traced to its files |
+| D-042 | 2026-12-23 | 5 pixels (100 m) around a hot spot are left out of the comparison. This replaces the 2 pixels of D-036 | The flame of 21 September 2025 covered 13 pixels. Its warm edge still changed band 12 by 4 to 17 percent 60 to 72 m from the nearest hot pixel and made a dark patch of 10 pixels on 26 September, while band 11 changed by at most 4 percent there |
+| D-043 | 2026-12-23 | A dark patch needs 30 or more pixels, and more pixels than the biggest bright patch anywhere in the same square, made by the same rule turned round. This replaces the 5 pixels of D-039. The size of that bright patch is kept in bright_patch_pixels | Methane only darkens band 12, so a bright patch shows what the ground alone makes that day. In six real pairs of September 2025 over the first demo site the ground made bright patches of up to 27 pixels within 1 km of the site, and the biggest dark patch away from the flame had 6 |

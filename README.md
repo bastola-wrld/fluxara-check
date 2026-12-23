@@ -127,14 +127,18 @@ What `fetch` says:
   limit.
 * `comparison` compares a usable square with the newest usable earlier pass of the same tile
   and orbit in the site's period, named in `reference_product_id`. Cloud, shadow, water and
-  snow are left out in both. A dark patch is 5 or more touching pixels within 1 km of the site
-  where band 12 is more than 3 times the `noise` darker than band 11 predicts and than on the
-  earlier pass, while band 11 stayed the same. `patch_strength` is its mean: -0.1 means band
-  12 lost about a tenth of its light.
+  snow are left out in both. A dark patch is 30 or more touching pixels within 1 km of the
+  site where band 12 is more than 3 times the `noise` darker than band 11 predicts and than on
+  the earlier pass, while band 11 stayed the same. `patch_strength` is its mean: -0.1 means
+  band 12 lost about a tenth of its light.
+* The same rule turned round finds bright patches, which methane cannot make. A dark patch
+  only counts when it is bigger than the biggest bright patch of its square, given in
+  `bright_patch_pixels`: that is what the ground alone made that day.
 * A dark patch is an observation. Methane makes one and so can other things. A comparison
   with no dark patch does not mean there was no gas: a small leak is not seen at all.
 * A hot spot is a pixel where band 12 is above band 11 and more than twice as bright as the
-  ground, as a flame can be. Hot spots are left out of the comparison and counted.
+  ground, as a flame can be. Hot spots and 100 m around them are left out of the comparison
+  and counted.
 * The comparison picture is `mbmp_file` in `squares`: negative is darker in band 12.
 * Each download is tried again up to three times when the network drops.
 
@@ -218,5 +222,5 @@ probe for now, not by the product.
 
 Open points from the comparison step: the earlier pass is only looked for inside the site's
 period, so the first passes of a period are not compared. The limits come from one site in
-one month and are not yet checked against known releases. A hot spot is left out but its
-warm edge may still change band 11, which then keeps it out of a patch.
+one month and are not yet checked against known releases. A patch must have 30 pixels, so
+a small plume is not reported at all.

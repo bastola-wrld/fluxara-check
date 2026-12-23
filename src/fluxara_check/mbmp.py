@@ -22,10 +22,12 @@ KEEP = (2, 4, 5, 7)
 # 0.77 to 0.79 of band 11 on seven passes. On 21 Sep 2025 one pixel 391 m from the site had
 # band 12 at 9580 and 1.44 times band 11, and its neighbour 13487, where the square's middle
 # value is about 3700. A hot flame does that. Hot spots and HOT_GROW pixels around them are
-# left out and counted.
+# left out and counted. The flame of 21 Sep 2025 covered 13 pixels, and its warm edge still
+# changed band 12 by 4 to 17 percent 60 to 72 m from the nearest hot pixel, so 5 pixels
+# (100 m) around a hot spot are left out.
 HOT_RATIO = 1.0
 HOT_FACTOR = 2.0
-HOT_GROW = 2
+HOT_GROW = 5
 
 # A pixel is dark when it is more than DARK_SIGMAS times the noise below zero, and band 11
 # changed by no more than B11_SIGMAS times its own noise. The noise is the spread of the whole
@@ -33,8 +35,12 @@ HOT_GROW = 2
 DARK_SIGMAS = 3.0
 B11_SIGMAS = 3.0
 # A patch is dark pixels that touch, also by a corner. It counts near the site when one of its
-# pixels lies within NEAR_M of the site and it has at least SMALLEST_PATCH pixels.
-SMALLEST_PATCH = 5
+# pixels lies within NEAR_M of the site, it has at least SMALLEST_PATCH pixels, and it is bigger
+# than the biggest bright patch anywhere in the same square. Methane only darkens band 12, so a
+# bright patch made by the same rule turned round shows what the ground alone makes that day.
+# In six real pairs of September 2025 over the first demo site the ground made bright patches
+# of up to 27 pixels within 1 km of the site, and the biggest dark patch away from a flame had 6.
+SMALLEST_PATCH = 30
 NEAR_M = 1000.0
 PIXEL_M = 20.0
 # Fewer pixels than this share of the square kept in both passes: not compared.
@@ -131,6 +137,7 @@ def compare(target, reference, site_row, site_col):
         "noise": None,
         "b11_noise": None,
         "dark_pixels": None,
+        "bright_patch_pixels": None,
         "patch_pixels": None,
         "patch_strength": None,
         "patch_lowest": None,
@@ -154,12 +161,18 @@ def compare(target, reference, site_row, site_col):
     b11_noise = robust_noise(b11_change[used])
     steady = used & (numpy.abs(numpy.nan_to_num(b11_change)) <= B11_SIGMAS * b11_noise)
     dark = steady & (numpy.nan_to_num(picture) < -DARK_SIGMAS * noise)
+    bright = steady & (numpy.nan_to_num(picture) > DARK_SIGMAS * noise)
+    ground = max((len(group) for group in patches(bright)), default=0)
 
-    near = [group for group in patches(dark) if len(group) >= SMALLEST_PATCH and nearest_m(group, site_row, site_col) <= NEAR_M]
+    near = [
+        group for group in patches(dark)
+        if len(group) >= SMALLEST_PATCH and len(group) > ground and nearest_m(group, site_row, site_col) <= NEAR_M
+    ]
     facts.update({
         "noise": round(noise, 4),
         "b11_noise": round(b11_noise, 4),
         "dark_pixels": int(dark.sum()),
+        "bright_patch_pixels": ground,
         "picture": picture,
     })
     if not near:

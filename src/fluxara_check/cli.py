@@ -178,6 +178,7 @@ SQUARE_COLUMNS = [
     "noise",
     "b11_noise",
     "dark_pixels",
+    "bright_patch_pixels",
     "patch_pixels",
     "patch_strength",
     "patch_lowest",

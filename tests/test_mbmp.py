@@ -20,7 +20,7 @@ def ground(seed):
     return {"b11": b11, "b12": b12, "scl": numpy.full((SIZE, SIZE), 5, dtype="uint8")}
 
 
-def with_patch(square, top, left, size=6, loss=0.10):
+def with_patch(square, top, left, size=8, loss=0.10):
     """Band 12 loses this share of its light in a block, as methane would make it."""
     square["b12"][top:top + size, left:left + size] *= 1 - loss
     return square
@@ -34,6 +34,7 @@ def test_two_plain_passes_show_no_dark_patch():
     assert facts["hot_nearest_m"] is None
     assert 0.015 < facts["noise"] < 0.03
     assert facts["patch_pixels"] is None
+    assert facts["bright_patch_pixels"] < 30
     assert facts["compare_problem"] is None
     assert facts["picture"].shape == (SIZE, SIZE)
 
@@ -41,7 +42,7 @@ def test_two_plain_passes_show_no_dark_patch():
 def test_a_patch_at_the_site_is_found_with_its_size_strength_and_distance():
     facts = mbmp.compare(with_patch(ground(1), 98, 98), ground(2), SITE, SITE)
     assert facts["comparison"] == "dark patch near the site"
-    assert 25 <= facts["patch_pixels"] <= 36
+    assert 50 <= facts["patch_pixels"] <= 64
     assert -0.13 < facts["patch_strength"] < -0.08
     assert facts["patch_lowest"] < facts["patch_strength"]
     assert facts["patch_distance_m"] == 0
@@ -56,17 +57,28 @@ def test_a_patch_just_inside_one_km_counts_and_one_further_out_does_not():
     assert outside["dark_pixels"] >= 30
 
 
-def test_a_patch_smaller_than_five_pixels_does_not_count():
-    facts = mbmp.compare(with_patch(ground(1), 99, 99, size=2, loss=0.2), ground(2), SITE, SITE)
+def test_a_patch_smaller_than_30_pixels_does_not_count():
+    facts = mbmp.compare(with_patch(ground(1), 98, 98, size=5, loss=0.2), ground(2), SITE, SITE)
     assert facts["comparison"] == "no dark patch near the site"
-    assert facts["dark_pixels"] >= 4
+    assert facts["dark_pixels"] >= 25
+
+
+def test_a_dark_patch_must_be_bigger_than_the_biggest_bright_patch_of_the_same_square():
+    target = with_patch(ground(1), 98, 98)  # 64 dark pixels at the site
+    target["b12"][20:30, 20:30] *= 1.1  # 100 bright pixels far from the site, as changed ground can make
+    facts = mbmp.compare(target, ground(2), SITE, SITE)
+    assert facts["bright_patch_pixels"] >= 80
+    assert facts["comparison"] == "no dark patch near the site"
+    target["b12"][20:30, 20:30] /= 1.1
+    target["b12"][20:25, 20:30] *= 1.1  # 50 bright pixels: now the dark patch is the bigger one
+    assert mbmp.compare(target, ground(2), SITE, SITE)["comparison"] == "dark patch near the site"
 
 
 def test_the_hot_spot_of_21_september_on_the_earlier_pass_is_left_out_and_counted():
     reference = ground(2)
     reference["b11"][108, 89], reference["b12"][108, 89] = 6638, 9580
     reference["b11"][109, 90], reference["b12"][109, 90] = 8000, 13487
-    for row, col in ((107, 88), (108, 90), (110, 91)):  # warm pixels around the flame
+    for row, col in ((107, 88), (108, 90), (110, 91), (112, 93)):  # warm pixels around the flame, up to 4 away
         reference["b11"][row, col] *= 1.3
         reference["b12"][row, col] *= 1.6
     facts = mbmp.compare(ground(1), reference, SITE, SITE)
@@ -75,12 +87,14 @@ def test_the_hot_spot_of_21_september_on_the_earlier_pass_is_left_out_and_counte
     assert facts["hot_nearest_m"] == round(((109 - SITE) ** 2 + (90 - SITE) ** 2) ** 0.5 * 20)  # the nearer of the two
     assert facts["comparison"] == "no dark patch near the site"
     assert numpy.isnan(facts["picture"][108, 89])
+    assert numpy.isnan(facts["picture"][112, 93]) and numpy.isnan(facts["picture"][114, 95])
+    assert not numpy.isnan(facts["picture"][115, 95])  # 6 pixels from the nearer hot pixel
 
 
 def test_the_same_flame_would_have_looked_like_a_strong_patch_without_the_hot_spot_rule(monkeypatch):
     reference = ground(2)
-    reference["b11"][100:103, 100:103] *= 1.38
-    reference["b12"][100:103, 100:103] *= 2.6
+    reference["b11"][97:103, 97:103] *= 1.38
+    reference["b12"][97:103, 97:103] *= 2.6
     monkeypatch.setattr(mbmp, "HOT_FACTOR", 1000.0)
     monkeypatch.setattr(mbmp, "B11_SIGMAS", 1000.0)
     facts = mbmp.compare(ground(1), reference, SITE, SITE)

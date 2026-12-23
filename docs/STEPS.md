@@ -92,13 +92,17 @@ committed straight to main. From step 4 on every step has its own branch and pul
   counts as dark where band 11 stayed the same. The result is a dark patch near the site,
   no dark patch near the site, or not compared with the reason.
 * Files: `mbmp.py`, `cli.py`, tests for both.
-* Decisions: D-034 to D-041.
-* Tests: 333.
+* Decisions: D-034 to D-043.
+* Tests: 334.
 * Probe, 23 December 2026, first demo site, September 2025: 9 of 12 passes usable, the two
   tiles of each pass gave the same numbers, no dark patch at the site on 21 or 23 September
   around EMIT's plume of 22 September, and a hot spot 391 m from the site on 21 September
   with band 12 at 1.44 times band 11. Fields and irrigation circles made most of the
   strongly negative pixels.
+* Check on the real squares: the first limits found two dark patches, one of them the warm
+  edge of the flame 60 m from it. Bright patches, which the ground alone makes, reached 27
+  pixels near the site. So 100 m around a hot spot is left out, and a dark patch needs 30
+  pixels and must be bigger than the biggest bright patch of its square.
 
 ## How a step is done
 

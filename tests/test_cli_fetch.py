@@ -227,10 +227,10 @@ def test_fetch_writes_a_run_record_without_any_secret(tmp_path, band, clear):
         "kept_classes": [2, 4, 5, 7],
         "hot_ratio": 1.0,
         "hot_factor": 2.0,
-        "hot_grow_pixels": 2,
+        "hot_grow_pixels": 5,
         "dark_sigmas": 3.0,
         "b11_sigmas": 3.0,
-        "smallest_patch_pixels": 5,
+        "smallest_patch_pixels": 30,
         "near_m": 1000.0,
         "fewest_kept": 0.5,
         "logins": 1,
@@ -360,18 +360,32 @@ def test_the_newest_pass_is_compared_with_the_earlier_pass_of_its_orbit(tmp_path
 
 
 def test_a_darker_band_12_at_the_site_is_a_dark_patch(tmp_path, clear, capsys):
-    plain = band_file(tmp_path / "plain.jp2")
+    rng = numpy.random.default_rng(7)
     values = pixel_values().astype("float64")
-    values[146:152, 146:152] *= 0.9  # band 12 loses a tenth of its light right at the site
-    darker = band_file(tmp_path / "darker.jp2", values=values)
-    service = Copernicus(lambda url: darker if "20261223" in url and "_B12.jp2" in url else plain, clear, one_orbit=True)
+    plain = band_file(tmp_path / "plain.jp2", values=values)
+    earlier = band_file(tmp_path / "earlier.jp2", values=values * (1 + 0.01 * rng.standard_normal(values.shape)))
+    later = values * (1 + 0.01 * rng.standard_normal(values.shape))
+    later[145:153, 145:153] *= 0.85  # band 12 loses 15 percent of its light right at the site
+    darker = band_file(tmp_path / "darker.jp2", values=later)
+
+    def band(url):
+        if "_B12.jp2" not in url:
+            return plain
+        return darker if "20261223" in url else earlier
+
+    service = Copernicus(band, clear, one_orbit=True)
     code, run_dir = run_fetch(tmp_path / "run", service, "--newest")
     assert code == 0
     out = capsys.readouterr().out
-    assert "    2026-12-23 32SKA against 2026-12-21: dark patch near the site (36 pixels, 0 m from the site, strength -0.0999, noise 0)" in out
+    line = re.search(r"    2026-12-23 32SKA against 2026-12-21: dark patch near the site \((\d+) pixels, 0 m from the site, strength (\S+), noise (\S+)\)", out)
+    assert line, out
+    assert 55 <= int(line.group(1)) <= 64
+    assert -0.17 < float(line.group(2)) < -0.13
+    assert 0.01 < float(line.group(3)) < 0.02
     row = squares_of(run_dir)[("2026-12-23", "32SKA")]
-    assert (row["comparison"], row["patch_pixels"], row["patch_distance_m"]) == ("dark patch near the site", "36", "0")
-    assert -0.1001 < float(row["patch_lowest"]) <= float(row["patch_strength"]) < -0.0998  # 0.1 less the rounding to whole numbers
+    assert (row["comparison"], row["patch_distance_m"]) == ("dark patch near the site", "0")
+    assert int(row["bright_patch_pixels"]) < int(row["patch_pixels"])
+    assert float(row["patch_lowest"]) <= float(row["patch_strength"])
 
 
 def test_a_cloudy_earlier_pass_is_not_used_and_its_bands_are_not_downloaded(tmp_path, band, capsys):
