@@ -14,9 +14,10 @@ Early. What works today:
 * The days on which NASA's EMIT plume list could hold an observation at all.
 * The days on which EMIT looked at each site, plume or no plume.
 * The plumes NASA reports near each site, joined to the look they came from.
+* The Sentinel 2 images that the Copernicus catalogue holds of each site.
 
-What does not exist yet: any image, any detection of our own, any report. Do not show this
-to a customer.
+What does not exist yet: any pixel of an image, any detection of our own, any report. Do
+not show this to a customer.
 
 ## Run it
 
@@ -25,15 +26,24 @@ to a customer.
     uv run ruff check .
     uv run fluxara-check sites examples/sites.csv
     uv run fluxara-check emit examples/sites.csv
+    uv run fluxara-check s2 examples/sites.csv
 
-`sites` checks the list and asks nobody. `emit` asks NASA's public search service, which
-needs the internet and no login. For each site it prints lines like these:
+`sites` checks the list and asks nobody. `emit` asks NASA's public search service, and `s2`
+asks the catalogue of the Copernicus Data Space. Both need the internet and no login.
+For each site `emit` prints lines like these:
 
     demo-whole: 2025-09-01 to 2025-09-30, 30 days
       EMIT looked on 1 day: 2025-09-22
       NASA's plume list: 1 plume within 5 km, on 2025-09-22
 
-Every run gets its own folder and never overwrites an older one:
+and `s2` prints lines like these, with all the days on one line:
+
+    demo-whole: 2025-09-01 to 2025-09-30, 30 days
+      Sentinel 2 took images on 12 days, in 13 passes: 2025-09-01, 2025-09-03, 2025-09-06,
+        2025-09-11, 2025-09-13, 2025-09-16, 2025-09-18, 2025-09-20 and 4 more
+      In the catalogue: 28 images in 2 tiles (13SGR, 14SKA)
+
+Every run gets its own folder and never overwrites an older one. An `emit` run:
 
     data/runs/20261223T130501Z/
         emit_looks.csv     one line for each time EMIT looked at a site
@@ -41,10 +51,15 @@ Every run gets its own folder and never overwrites an older one:
         run.json           what was asked, by which code, with which result
         raw/site_0001/     NASA's answers for the first site, exactly as sent
 
-Use `--radius-km 2` for another distance and `--out somewhere` for another folder. The
-`data` folder is never committed.
+An `s2` run holds `s2_images.csv` in place of the two EMIT tables, with one line for each
+image of a site, and the catalogue's answers under `raw`.
+
+Use `--radius-km 2` with `emit` for another distance and `--out somewhere` for another
+folder. The `data` folder is never committed.
 
 ## How to read the result
+
+What `emit` says:
 
 * EMIT looked means that NASA holds a scene whose outline contains the site. Cloud may
   still have hidden the site.
@@ -59,9 +74,30 @@ Use `--radius-km 2` for another distance and `--out somewhere` for another folde
   the same scene, so it is not judged yet.
 * NASA's plume list holds only plumes that EMIT saw and that NASA's reviewers confirmed.
   When EMIT looked and the list has no plume, a plume may still have been there.
+* NASA's plume list ends on 31 August 2026. On 23 December 2026 NASA's search service
+  named no newer version of it, so no plume list exists for the days after.
 * When EMIT did not look, nothing is known.
 * A plume near a site is an observation near that site. It does not say where the gas came
   from.
+
+What `s2` says:
+
+* An image means that the catalogue holds a Sentinel 2 tile (Level-1C) whose outline
+  contains the site. It does not mean that the site could be seen.
+* One pass often gives several images of a site, because tiles overlap. A pass can also be
+  recorded in strips, and a tile where two strips meet then comes once for each strip, each
+  with its part of the tile. Nothing is dropped: `tile_products` in `s2_images.csv` says
+  how many images of a tile one pass has.
+* The time of an image is the moment the satellite began the recording. The site itself
+  was seen later in that recording, which can be minutes later and on the next day.
+* Cloud cover is listed as the catalogue reports it, for a whole tile of about 110 km by
+  110 km. In one pass it was 36 for one tile and 81 for the other tile of the same site,
+  so it is not judged yet.
+* `edge_km` says how far inside the outline the site lies, to about 0.1 km.
+* Days after the day of the run do not count, and the newest images may not be in the
+  catalogue yet.
+* An image of a site is not a search for methane. Nothing here says that gas was there, or
+  that it was not.
 
 ## The site list
 
@@ -83,14 +119,15 @@ with its line number and stops.
 | File | What it does |
 |---|---|
 | `src/fluxara_check/sites.py` | Reads and checks the site list |
-| `src/fluxara_check/coverage.py` | Dated facts about the EMIT records, and the day counts |
+| `src/fluxara_check/coverage.py` | Dated facts about the records, and the day counts |
 | `src/fluxara_check/emit.py` | Asks NASA for plumes near a site and reads the answers |
 | `src/fluxara_check/emit_scenes.py` | Finds the times EMIT looked at a site and joins plumes to them |
+| `src/fluxara_check/sentinel2.py` | Asks the Copernicus catalogue for the Sentinel 2 images of a site |
 | `src/fluxara_check/geometry.py` | Search box around a site, distance from a site to an outline |
 | `src/fluxara_check/tables.py` | Writes sorted tables and their hashes |
 | `src/fluxara_check/runs.py` | Run folders and run records |
 | `src/fluxara_check/cli.py` | The commands |
-| `tests/` | Tests. They use saved NASA answers and never touch the network |
+| `tests/` | Tests. They use saved answers from NASA and the Copernicus catalogue and never touch the network |
 | `docs/LICENCE_REGISTER.md` | What each input's licence allows |
 | `docs/DECISIONS.md` | Every choice, one line each |
 
@@ -114,7 +151,8 @@ Parts of the code are written with Claude, then read, run and changed by the own
 
 ## Next steps
 
-1. Sentinel 2 images over each site from the Copernicus Data Space: usable or not, and why.
+1. The pixels of each Sentinel 2 image around the site: is the site inside the picture, is
+   it free of cloud, and at what time was it seen. This needs a free Copernicus account.
 2. A one page report for one site, with its run record.
 3. Our own MBMP on one image, then the smallest leak each image could have shown, checked
    against the Stanford controlled releases.
@@ -123,3 +161,7 @@ Parts of the code are written with Claude, then read, run and changed by the own
 Open points from the EMIT step: a less sure look can only be settled by reading the scene
 file itself, and the 30 km search distance rests on one scene and must be checked against
 more.
+
+Open points from the Sentinel 2 step: which of several images of one pass to read is
+decided with the pixels, and the saved answers of the catalogue are large, about 30 kB for
+each image.

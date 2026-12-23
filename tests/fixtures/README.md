@@ -1,7 +1,8 @@
 # Test data
 
-Real answers from NASA's search service, recorded by the owner. NASA shares this data
-openly, without restriction.
+Real answers from NASA's search service and from the catalogue of the Copernicus Data
+Space, recorded by the owner. NASA shares its data openly, without restriction. The
+Copernicus entries are Copernicus Sentinel data 2026.
 
 * `emit_cmr_granules.json` and `emit_cmr_newest.json`: the EMIT plume list, one plume each,
   recorded in 2026.
@@ -10,5 +11,17 @@ openly, without restriction.
   Recorded on 23 December 2026. The two versions give different cloud cover (77 and 9) and
   different outlines for the same scene: the version 003 outline lies inside the version
   002 outline to within 2 m, and version 002 reaches up to 15.2 km further out.
+* `s2_small_page1.json` and `s2_small_page2.json`: the first two pages of the catalogue's
+  answer for the third demo site (31.8 north, 6.0 east), asked without a login on
+  23 December 2026 with two images to a page so that the files stay small. They hold the
+  passes of 23 and 21 December 2026, each as tiles 32SKA and 31SGR. Page 1 names page 2
+  as its next page, and page 2 names a third.
 
-Tests read these files in place of asking NASA, so they run without a network.
+Seen in other answers of the same day, which are too large to keep here: for the pass of
+2025-09-13T17:37:21Z over the first demo site the catalogue holds two Sentinel 2A images
+each of tiles 13SGR and 14SKA, and for the fifth demo site it sent 18 images of tile 31VCD
+whose outline does not hold the site. The tests make such cases from the real entries
+above and say so where they do.
+
+Tests read these files in place of asking NASA or the catalogue, so they run without a
+network.

@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 import requests
 
 from fluxara_check import __version__
-from fluxara_check.coverage import check_emit_record, check_emit_scenes
+from fluxara_check.coverage import check_emit_record, check_emit_scenes, check_s2_images
 from fluxara_check.emit import (
     NASA_SEARCH_URL,
     PAGE_SIZE,
@@ -23,6 +23,14 @@ from fluxara_check.emit_scenes import (
     link_plumes,
 )
 from fluxara_check.runs import code_version, start_run, write_run_record
+from fluxara_check.sentinel2 import (
+    CATALOGUE_URL,
+    COLLECTION,
+    PAGE_LIMIT,
+    SEARCH_RADIUS_KM,
+    CatalogueError,
+    find_images,
+)
 from fluxara_check.sites import SiteListError, read_sites
 from fluxara_check.tables import file_sha256, write_table
 
@@ -71,6 +79,35 @@ LOOK_COLUMNS = [
     "plumes_within_radius",
     "quicklook_url",
 ]
+S2_NOTE = (
+    "Read this with care.\n"
+    "An image: the catalogue of the Copernicus Data Space holds a Sentinel 2 tile (Level-1C)\n"
+    "whose outline contains the site. Tiles overlap, so one pass can give several images of\n"
+    "a site. A pass can also be recorded in strips, and a tile where two strips meet comes\n"
+    "once for each strip. tile_products in s2_images.csv counts them.\n"
+    "The time of an image is the moment the satellite began the recording. The site itself\n"
+    "was seen later in that recording, which can be minutes later and on the next day.\n"
+    "Cloud may have hidden the site. Cloud cover is in s2_images.csv as the catalogue reports\n"
+    "it, for a whole tile of about 110 km by 110 km, so it is not judged yet.\n"
+    "An image of a site is not a search for methane. Nothing here says that gas was there,\n"
+    "or that it was not.\n"
+    "The newest images may not be in the catalogue yet."
+)
+IMAGE_COLUMNS = [
+    "site_id",
+    "sensed_at",
+    "platform",
+    "relative_orbit",
+    "tile",
+    "cloud_cover_tile_pct",
+    "sun_elevation_deg",
+    "edge_km",
+    "tile_products",
+    "product_id",
+    "datastrip_id",
+    "processing_version",
+    "processed_at",
+]
 
 
 def utc_now():
@@ -89,9 +126,9 @@ def record_text(check, site):
     return f"{check.answer} ({check.days_in_record} of {site.days} days)"
 
 
-def count_text(number, word):
-    """1 day, 2 days, 0 days."""
-    return f"{number} {word}" if number == 1 else f"{number} {word}s"
+def count_text(number, word, many=None):
+    """1 day, 2 days, 0 days. Give many when the word for several is not the word plus s."""
+    return f"{number} {word}" if number == 1 else f"{number} {many or word + 's'}"
 
 
 def days_text(moments):
@@ -268,6 +305,126 @@ def run_emit(path, radius_km, out_dir, http, out, clock=utc_now):
     print(EMIT_NOTE, file=out)
 
 
+def describe_images(site, check, images, unread):
+    """The lines printed for one site: the days on which Sentinel 2 took an image of it."""
+    lines = [f"{site.site_id}: {site.start} to {site.end}, {count_text(site.days, 'day')}"]
+    if not check.days_in_record:
+        lines.append(f"  Sentinel 2 has no image: {check.reason}")
+        return lines
+
+    moments = [image["sensed_at"] for image in images]
+    if images:
+        passes = {(image["platform"], image["sensed_at"]) for image in images}
+        days = {moment.date() for moment in moments}
+        text = (
+            f"  Sentinel 2 took images on {count_text(len(days), 'day')},"
+            f" in {count_text(len(passes), 'pass', 'passes')}: {days_text(moments)}"
+        )
+    elif unread:
+        text = "  Sentinel 2: no image could be read from the catalogue's answer"
+    else:
+        text = "  Sentinel 2: the catalogue holds no image of the site"
+    if check.answer == "part":
+        text += f" (it could take images on {check.days_in_record} of the {site.days} days: {check.reason})"
+    lines.append(text)
+
+    if images:
+        tiles = sorted({image["tile"] for image in images})
+        lines.append(
+            f"  In the catalogue: {count_text(len(images), 'image')} in"
+            f" {count_text(len(tiles), 'tile')} ({', '.join(tiles)})"
+        )
+    several = [image for image in images if image["tile_products"] > 1]
+    if several:
+        passes = {(image["platform"], image["sensed_at"]) for image in several}
+        lines.append(
+            f"  Note: in {count_text(len(passes), 'pass', 'passes')} the same tile comes more than"
+            f" once: {days_text(image['sensed_at'] for image in several)}"
+        )
+    if unread:
+        lines.append(
+            f"  Note: {count_text(unread, 'entry', 'entries')} of the catalogue could not be"
+            " read, so more images may exist"
+        )
+    return lines
+
+
+def run_s2(path, out_dir, http, out, clock=utc_now):
+    """
+    For every site, ask the Copernicus catalogue which Sentinel 2 images it holds.
+    Saves the catalogue's raw pages, one table and a run record in a new run folder, and
+    prints a short summary.
+    """
+    sites = read_sites(path)
+    started = clock()
+    today = started.date()
+    run_dir = start_run(out_dir, started)
+
+    image_rows = []
+    site_records = []
+    screen = []
+    for number, site in enumerate(sites, start=1):
+        check = check_s2_images(site, today)
+        raw_dir = run_dir / "raw" / f"site_{number:04d}"
+        record = {
+            "number": number,
+            "site_id": site.site_id,
+            "latitude": site.latitude,
+            "longitude": site.longitude,
+            "start": str(site.start),
+            "end": str(site.end),
+            "images": as_record(check, site),
+            "image_search": None,
+            "raw_pages": str(raw_dir.relative_to(run_dir)),
+        }
+        images, unread = [], 0
+        if check.days_in_record:
+            images, counts = find_images(http, site, today, raw_dir / "s2_images")
+            unread = len(counts["skipped"])
+            record["image_search"] = counts
+
+        image_rows += [{"site_id": site.site_id, **image} for image in images]
+        site_records.append(record)
+        screen += describe_images(site, check, images, unread)
+
+    image_path = run_dir / "s2_images.csv"
+    image_hash = write_table(
+        image_rows, IMAGE_COLUMNS, image_path,
+        sort_by=["site_id", "sensed_at", "platform", "tile", "product_id"],
+    )
+    record_path = write_run_record(run_dir, {
+        "tool": "fluxara-check",
+        "command": "s2",
+        "code": code_version(),
+        "started_at": started.isoformat(),
+        "finished_at": clock().isoformat(),
+        "site_list": {"path": str(path), "sha256": file_sha256(path), "sites": len(sites)},
+        "s2": {
+            "catalogue_url": CATALOGUE_URL,
+            "collection": COLLECTION,
+            "page_limit": PAGE_LIMIT,
+            "search_radius_km": SEARCH_RADIUS_KM,
+        },
+        "sites": site_records,
+        "tables": {
+            "images": {"file": image_path.name, "sha256": image_hash, "rows": len(image_rows)},
+        },
+    })
+
+    for line in screen:
+        print(line, file=out)
+    print(file=out)
+    results = [
+        ("Images:", image_path),
+        ("", f"sha256 {image_hash}"),
+        ("Run record:", record_path),
+    ]
+    for label, value in results:
+        print(f"{label:<11} {value}", file=out)
+    print(file=out)
+    print(S2_NOTE, file=out)
+
+
 def radius(text):
     """The search radius in kilometres, from 0.1 to 50."""
     try:
@@ -282,7 +439,7 @@ def radius(text):
 def main(argv=None, http=None, clock=utc_now):
     """
     Run the command line. Returns 0 when all went well, 2 when the input is wrong and 1
-    when NASA could not be reached.
+    when NASA or the Copernicus catalogue could not be reached.
     """
     parser = argparse.ArgumentParser(
         prog="fluxara-check",
@@ -305,6 +462,12 @@ def main(argv=None, http=None, clock=utc_now):
         help="how near a plume outline must be to count, in kilometres (default 5)",
     )
     emit.add_argument("--out", default="data", help="folder for the results (default data)")
+
+    s2 = commands.add_parser(
+        "s2", help="ask the Copernicus catalogue which Sentinel 2 images it holds of each site"
+    )
+    s2.add_argument("path", help="the site list, a CSV file")
+    s2.add_argument("--out", default="data", help="folder for the results (default data)")
     args = parser.parse_args(argv)
 
     try:
@@ -312,7 +475,10 @@ def main(argv=None, http=None, clock=utc_now):
             show_sites(args.path, sys.stdout)
         else:
             session = http if http is not None else requests.Session()
-            run_emit(args.path, args.radius_km, args.out, session, sys.stdout, clock)
+            if args.command == "emit":
+                run_emit(args.path, args.radius_km, args.out, session, sys.stdout, clock)
+            else:
+                run_s2(args.path, args.out, session, sys.stdout, clock)
     except FileNotFoundError as error:
         print(f"No such file: {error.filename}", file=sys.stderr)
         return 2
@@ -324,8 +490,9 @@ def main(argv=None, http=None, clock=utc_now):
         for problem in error.problems:
             print(f"  {problem}", file=sys.stderr)
         return 2
-    except requests.RequestException as error:
-        print(f"NASA's search service did not answer as expected: {error}", file=sys.stderr)
+    except (requests.RequestException, CatalogueError) as error:
+        service = "The Copernicus catalogue" if args.command == "s2" else "NASA's search service"
+        print(f"{service} did not answer as expected: {error}", file=sys.stderr)
         print("Try again later. Pages already received are kept in the run folder.", file=sys.stderr)
         return 1
     return 0

@@ -3,7 +3,7 @@
 One line for each choice. A decision is changed by adding a new line, never by editing an
 old one.
 
-D-001 to D-016 were proposed by Claude on 23 December 2026. Committing this file means the
+D-001 to D-023 were proposed by Claude on 23 December 2026. Committing this file means the
 owner accepts them. Strike any he does not accept before the first commit.
 
 | No | Date | Decision | Why |
@@ -24,3 +24,10 @@ owner accepts them. Strike any he does not accept before the first commit.
 | D-014 | 2026-12-23 | Scenes are searched 30 km around the site | The version 003 entry of a scene must be found whenever its version 002 entry holds the site, or the older outline would decide. In the one scene compared, the version 002 outline reaches 15.2 km outside the version 003 outline. 30 km is about twice that and must be checked against more scenes |
 | D-015 | 2026-12-23 | A look that only version 002 knows is kept and marked: the screen names its day, and granule_v003 is empty in emit_looks.csv | Its outline may be too wide, as it was for the one scene compared, so the site may lie outside the picture. Only the scene file itself can settle it |
 | D-016 | 2026-12-23 | Days after the day of a run do not count as days on which EMIT could look | They had not happened when the run was made. How long NASA takes to publish a new scene is not measured yet |
+| D-017 | 2026-12-23 | Sentinel 2 images are listed from the catalogue of the Copernicus Data Space, collection sentinel-2-l1c, asked without a login | It answered every question of 23 December 2026 without one. Level-1C is what the satellite measured at the top of the atmosphere. Level-2A adds cloud classes, which can be read when cloud is judged |
+| D-018 | 2026-12-23 | An image counts when its outline holds the site. Every outline is checked here against the site, though the catalogue is already asked by a box of 1 km around it | For the fifth demo site the catalogue sent 36 images, and 18 of them, all of tile 31VCD, do not hold the site |
+| D-019 | 2026-12-23 | Every image that holds the site is kept: all overlapping tiles of a pass, and each image where one tile comes more than once in a pass. tile_products counts them. Which one to read is decided with the pixels | ESA: a recording can be split into strips, and a tile where two strips meet is then made once for each strip. Seen for the pass of 2025-09-13T17:37:21Z, where two tiles each came twice with different cloud cover |
+| D-020 | 2026-12-23 | A pass is one satellite and one recording start time. Days are the UTC days of that start | The catalogue gives every tile of a recording the same time, and it matches the first date in the product name, which ESA defines as the start of the recording. The site is seen later, and that time is in each tile's own metadata |
+| D-021 | 2026-12-23 | The cloud cover of a tile is listed as the catalogue reports it and is not used to decide anything | It is for a tile of about 110 km by 110 km. In the pass of 2025-09-28 it was 35.67 for one tile and 80.62 for the other tile of the same site |
+| D-022 | 2026-12-23 | The search asks from the first day up to the midnight after the last day, or after the day of the run when that is earlier, and the code keeps only the days asked about | Times in the catalogue have fractions of a second, so asking up to 23:59:59 could miss an image |
+| D-023 | 2026-12-23 | edge_km, how far inside the outline the site lies, is given to 0.1 km | Compared with distances on the WGS84 ellipsoid for forty places in four real outlines, the flat map used here was never more than 0.09 km off, and inside or outside agreed every time |
