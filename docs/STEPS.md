@@ -107,6 +107,21 @@ committed straight to main. From step 4 on every step has its own branch and pul
   compared with 23 September on both tiles, no dark patch near the site, noise 0.0166. A
   first run lost two sites to failed name lookups on the home network and was run again.
 
+## Step 8: the one page report
+
+* Branch: `step-8-report`
+* Command: `fluxara-check report SITE_ID`
+* Adds: a report for one site, written from the newest emit run and fetch run that can be
+  trusted, with the runs passed over named and why. It gives the site, NASA's plume list,
+  the days EMIT looked, the Sentinel 2 passes and verdicts, each comparison and the hot
+  spots, then what it does not show and its sources and credit lines. It asks no service.
+* Files: `report.py`, `cli.py`, tests for both.
+* Decisions: D-044 to D-049.
+* Tests: 358.
+* Probe, 23 December 2026: the owner's Mac held 10 runs for the first demo site from 7
+  versions of the code. Two fetch runs gave different answers for the same square, so the
+  report only takes runs made from committed code by code that has every step it needs.
+
 ## How a step is done
 
 1. A probe on the owner's Mac asks the real service, and its answers are kept.

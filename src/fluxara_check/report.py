@@ -1,0 +1,293 @@
+"""
+One page about one site, made only from earlier runs on this computer.
+
+The report reads one emit run and one fetch run that hold the site. It takes the newest of
+each that can be trusted: made from committed code, by code that has every step the report
+relies on, with tables whose hashes still match the run record, for the same site and period,
+and with no image that failed. Every run it passes over is named with the reason.
+"""
+import csv
+import json
+import pathlib
+from datetime import date, datetime, timedelta
+
+from fluxara_check.judge import pass_verdict
+from fluxara_check.tables import file_sha256
+
+EMIT_DOI = "doi:10.5067/EMIT/EMITL2BCH4PLM.002"
+VARON_DOI = "doi:10.5194/amt-14-2771-2021"
+# How far the middle of the catalogue search box may lie from the site, in degrees. The box
+# is written with 5 decimals (D-018), so its middle is the site to within 0.00001.
+SAME_PLACE_DEG = 0.0001
+
+
+class ReportError(ValueError):
+    """No report can be made. `problems` holds one line for each reason."""
+
+    def __init__(self, problems):
+        self.problems = list(problems)
+        super().__init__("\n".join(self.problems))
+
+
+def count_text(number, word, many=None):
+    return f"{number} {word}" if number == 1 else f"{number} {many or word + 's'}"
+
+
+def read_rows(path):
+    with pathlib.Path(path).open(encoding="utf-8", newline="") as handle:
+        return list(csv.DictReader(handle))
+
+
+def read_runs(runs_dir):
+    """Every run folder with a run record, newest first, as (folder, record)."""
+    found = []
+    for run_dir in sorted(pathlib.Path(runs_dir).glob("*"), reverse=True):
+        path = run_dir / "run.json"
+        if run_dir.is_dir() and path.is_file():
+            try:
+                found.append((run_dir, json.loads(path.read_text(encoding="utf-8"))))
+            except (ValueError, UnicodeDecodeError):
+                continue
+    return found
+
+
+def site_record(record, site_id):
+    for site in record.get("sites", []):
+        if site.get("site_id") == site_id:
+            return site
+    return None
+
+
+def code_problem(record):
+    code = record.get("code") or {}
+    if not code.get("commit"):
+        return "made outside git, so the code that made it is not known"
+    if code.get("changed_since_commit") is not False:
+        return f"made from code changed since commit {code['commit'][:7]}"
+    return None
+
+
+def table_problem(run_dir, tables):
+    """A table file that is missing or no longer has the hash in the run record."""
+    for table in tables.values():
+        path = run_dir / table["file"]
+        if not path.is_file():
+            return f"{table['file']} is missing"
+        if file_sha256(path) not in (table["sha256"],):
+            return f"{table['file']} was changed after the run"
+    return None
+
+
+def emit_problem(run_dir, record, site_id):
+    if site_record(record, site_id) is None:
+        return "does not hold the site"
+    tables = record.get("tables") or {}
+    if "looks" not in tables or "plumes" not in tables:
+        return "made by code older than step 3, which has no list of the days EMIT looked"
+    return code_problem(record) or table_problem(run_dir, tables)
+
+
+def fetch_problem(run_dir, record, site_id, site):
+    """site is the emit run's record of the site, with its point and period."""
+    found = site_record(record, site_id)
+    if found is None:
+        return "does not hold the site"
+    settings = record.get("fetch") or {}
+    tables = record.get("tables") or {}
+    if settings.get("smallest_patch_pixels", 0) < 30 or "squares" not in tables:
+        return "made by code older than the finished step 7"
+    problem = code_problem(record) or table_problem(run_dir, tables)
+    if problem:
+        return problem
+    if found.get("failed"):
+        return f"{count_text(found['failed'], 'image')} of the site could not be fetched"
+    asked = found["image_search"]["asked"]
+    west, south, east, north = (float(part) for part in asked["bbox"].split(","))
+    if abs((south + north) / 2 - site["latitude"]) > SAME_PLACE_DEG or abs((west + east) / 2 - site["longitude"]) > SAME_PLACE_DEG:
+        return "asked about another place than the emit run"
+    if asked["datetime"].split("/")[0] not in (f"{site['start']}T00:00:00Z",):
+        return "asked about another period than the emit run"
+    last = date.fromisoformat(asked["datetime"].split("/")[1][:10]) - timedelta(days=1)
+    started = datetime.fromisoformat(record["started_at"]).date()
+    if last not in (min(date.fromisoformat(site["end"]), started),):
+        return "asked about another period than the emit run"
+    return None
+
+
+def choose_runs(runs_dir, site_id):
+    """
+    The newest usable emit run and fetch run for a site, and every run of either kind that
+    holds the site and was passed over, with the reason. Raises ReportError when there is none.
+    """
+    runs = read_runs(runs_dir)
+    skipped, emit, fetch = [], None, None
+    for run_dir, record in runs:
+        if record.get("command") not in ("emit",):
+            continue
+        problem = emit_problem(run_dir, record, site_id)
+        if problem == "does not hold the site":
+            continue
+        if problem:
+            skipped.append((run_dir.name, "emit", problem))
+            continue
+        emit = (run_dir, record)
+        break
+    if emit is None:
+        raise ReportError([f"No usable emit run holds {site_id}. Run: fluxara-check emit <site list>"] + skip_lines(skipped))
+    site = site_record(emit[1], site_id)
+    for run_dir, record in runs:
+        if record.get("command") not in ("fetch",):
+            continue
+        problem = fetch_problem(run_dir, record, site_id, site)
+        if problem == "does not hold the site":
+            continue
+        if problem:
+            skipped.append((run_dir.name, "fetch", problem))
+            continue
+        fetch = (run_dir, record)
+        break
+    if fetch is None:
+        raise ReportError(
+            [f"No usable fetch run holds {site_id} for the same place and period. Run: fluxara-check fetch <site list> --newest"]
+            + skip_lines(skipped)
+        )
+    return emit, fetch, skipped
+
+
+def skip_lines(skipped):
+    return [f"  Passed over {command} run {name}: {why}" for name, command, why in skipped]
+
+
+def when(text):
+    return datetime.fromisoformat(text)
+
+
+def short_time(text):
+    return f"{when(text):%Y-%m-%d %H:%M} UTC"
+
+
+def emit_part(run_dir, record, site_id):
+    site = site_record(record, site_id)
+    plumes = [row for row in read_rows(run_dir / record["tables"]["plumes"]["file"]) if row["site_id"] == site_id]
+    looks = [row for row in read_rows(run_dir / record["tables"]["looks"]["file"]) if row["site_id"] == site_id]
+    radius = record["emit"]["radius_km"]
+    lines = ["## NASA EMIT", ""]
+    lines.append(f"* Plume list (version {record['emit']['plume_version']}): {site['plume_list']['reason']}.")
+    lines.append(f"* Plumes within {radius:g} km of the site: {len(plumes) or 'none'}")
+    for row in sorted(plumes, key=lambda row: row["observed_at"]):
+        lines.append(
+            f"  * {short_time(row['observed_at'])}, {row['distance_km']} km from the site, plume {row['plume_id']},"
+            f" cloud {row['cloud_cover_pct']} percent in NASA's scene. NASA's picture: {row['quicklook_url']}"
+        )
+    days = sorted({row["started_at"][:10] for row in looks})
+    lines.append(f"* Days EMIT looked at the site: {len(days) or 'none'}{' (' + ', '.join(days) + ')' if days else ''}")
+    lines.append("")
+    lines.append(
+        "NASA reviews each candidate by hand before it lists a plume complex. The plume list is a"
+    )
+    lines.append("reference made by NASA, not a measurement by this report and not ground truth.")
+    return lines, plumes, looks
+
+
+def fetch_part(run_dir, record, site_id):
+    site = site_record(record, site_id)
+    squares = [row for row in read_rows(run_dir / record["tables"]["squares"]["file"]) if row["site_id"] == site_id]
+    search = site["image_search"]
+    lines = ["## Sentinel 2", ""]
+    lines.append(
+        f"* Images in the Copernicus catalogue for the period: {search['images']}, in"
+        f" {count_text(search['passes'], 'pass', 'passes')} on {count_text(search['days'], 'day')}."
+    )
+    passes = {}
+    for row in squares:
+        passes.setdefault((row["sensed_at"], row["platform"]), []).append(row["verdict"])
+    which = " (the newest pass only)" if record["fetch"]["newest_pass_only"] else ""
+    lines.append(f"* Passes checked{which}: {len(passes) or 'none'}")
+    for (sensed_at, platform), verdicts in sorted(passes.items(), reverse=True):
+        lines.append(f"  * {short_time(sensed_at)} {platform}: {pass_verdict(verdicts)} ({count_text(len(verdicts), 'square')})")
+    lines.append("")
+    lines.append("A pass is judged by ESA's scene classes in the middle 1 km around the site. A pass gets")
+    lines.append("the worst verdict of its squares.")
+    lines += ["", "## Comparison with an earlier pass", ""]
+    usable = [row for row in squares if row["verdict"] == "usable"]
+    if not usable:
+        lines.append("No square was usable, so nothing was compared.")
+    for row in sorted(usable, key=lambda row: (row["sensed_at"], row["tile"]), reverse=True):
+        text = f"* {row['sensed_at'][:10]} {row['tile']}"
+        if row["reference_sensed_at"]:
+            text += f" against {row['reference_sensed_at'][:10]}"
+        text += f": {row['comparison']}"
+        if row["comparison"] == "dark patch near the site":
+            text += (
+                f": {row['patch_pixels']} pixels, {row['patch_distance_m']} m from the site, band 12 on average"
+                f" {abs(float(row['patch_strength'])) * 100:.1f} percent darker (noise {row['noise']}, biggest bright patch"
+                f" {row['bright_patch_pixels']} pixels)"
+            )
+        elif row["comparison"] == "no dark patch near the site":
+            text += f" (noise {row['noise']}, biggest bright patch {row['bright_patch_pixels']} pixels)"
+        else:
+            text += f" ({row['compare_problem']})"
+        lines.append(text)
+        for number, day in ((row["hot_pixels_target"], row["sensed_at"]), (row["hot_pixels_reference"], row["reference_sensed_at"])):
+            if number and int(number):
+                lines.append(
+                    f"  * Hot spot on {day[:10]}: {count_text(int(number), 'pixel')} brighter in band 12 than in band 11,"
+                    f" nearest {row['hot_nearest_m']} m from the site. A flame can do this. Left out of the comparison."
+                )
+    lines.append("")
+    lines.append("A dark patch is band 12 darker than band 11 predicts and darker than on the earlier pass of")
+    lines.append("the same orbit, where band 11 stayed the same. Methane does this, and so can other things.")
+    return lines, squares
+
+
+def build_report(site_id, emit, fetch, made_at, code, skipped):
+    emit_dir, emit_record = emit
+    fetch_dir, fetch_record = fetch
+    site = site_record(emit_record, site_id)
+    first_day, last_day = date.fromisoformat(site["start"]), date.fromisoformat(site["end"])
+    lines = [f"# Site check: {site_id}", ""]
+    lines.append(f"Made {made_at:%Y-%m-%d %H:%M} UTC by fluxara-check {code['version']}, commit {(code['commit'] or 'unknown')[:7]}.")
+    lines.append("Not reviewed. Observations from public satellite data. Read the last two parts before you use it.")
+    if code.get("changed_since_commit") is not False:
+        lines.append("DRAFT: the code that wrote this report was not committed, so it cannot be traced.")
+    lines += ["", "## The site", ""]
+    lines.append(f"* Point: {site['latitude']}, {site['longitude']}")
+    lines.append(f"* Period: {first_day} to {last_day} ({count_text((last_day - first_day).days + 1, 'day')})")
+    lines.append("")
+    emit_lines, _, _ = emit_part(emit_dir, emit_record, site_id)
+    fetch_lines, squares = fetch_part(fetch_dir, fetch_record, site_id)
+    lines += emit_lines + [""] + fetch_lines
+    settings = fetch_record["fetch"]
+    lines += ["", "## What this report does not show", ""]
+    lines += [
+        "* No amount of gas and no rate. Nothing here measures how much was there.",
+        "* No source. The report names no company and no piece of equipment.",
+        (
+            f"* No small plume: a dark patch needs {settings['smallest_patch_pixels']} or more pixels of 20 m,"
+            f" within {settings['near_m'] / 1000:g} km of the site."
+        ),
+        "* No other day. A plume can come and go within hours, so a check on one day says nothing",
+        "  about another day.",
+        "* The limits of the comparison come from one site in one month and are not yet checked",
+        "  against known releases.",
+    ]
+    years = sorted({row[key][:4] for row in squares for key in ("sensed_at", "reference_sensed_at") if row[key]})
+    lines += ["", "## Sources", ""]
+    emit_tables = emit_record["tables"]
+    lines.append(
+        f"* EMIT run {emit_dir.name}, commit {emit_record['code']['commit'][:7]}: emit_plumes.csv sha256"
+        f" {emit_tables['plumes']['sha256'][:16]}, emit_looks.csv sha256 {emit_tables['looks']['sha256'][:16]}"
+    )
+    lines.append(
+        f"* Sentinel 2 run {fetch_dir.name}, commit {fetch_record['code']['commit'][:7]}: s2_squares.csv sha256"
+        f" {fetch_record['tables']['squares']['sha256'][:16]}"
+    )
+    lines.append(f"* NASA EMIT L2B Estimated Methane Plume Complexes 60 m V002, {EMIT_DOI}, from NASA's LP DAAC.")
+    lines.append(f"* Comparison after Varon et al. 2021, Atmos. Meas. Tech. 14, 2771-2785, {VARON_DOI}.")
+    if years:
+        lines.append(f"* Contains modified Copernicus Sentinel data {', '.join(years)}.")
+    lines.append("* Neither the European Union nor NASA has reviewed or endorsed this report.")
+    if skipped:
+        lines += ["", "Runs passed over:", ""]
+        lines += [f"* {command} run {name}: {why}" for name, command, why in skipped]
+    return "\n".join(lines) + "\n"
