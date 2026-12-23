@@ -135,6 +135,21 @@ committed straight to main. From step 4 on every step has its own branch and pul
   cannot count.
 * Found on the way: 10 of the 18 squares were not judged because the catalogue answered 429
   Too Many Requests. Catalogue searches are now tried again (D-050).
+* Second real check, after the fix: all 18 squares judged, 13 usable. 5 release days, each
+  compared with two clean days, and 8 pairs of clean days. With the band 11 check of the
+  product kept, the release of 7.36 t/h of 19 October made dark patches of 42 and 35 pixels
+  within 500 m at 2 times the noise, but only 22 and 18 at 3 times. No clean pair had more than
+  9 pixels within 500 m. Within 1 km the old rule counted fields of 181 and 116 pixels on pairs
+  with no release, and bright fields of up to 3288 pixels elsewhere in the square would have
+  hidden the release against one of the two clean days.
+* So a dark patch now counts at 2 times the noise, with 30 pixels, within 500 m, held against
+  the biggest bright patch within 500 m (D-051).
+* The newest earlier pass of 29 October was 19 October, the day of the biggest release, and its
+  plume showed as a bright patch of 28 pixels. A pass is now compared with the middle value of
+  up to three earlier passes (D-052), and that patch fell to 4 pixels.
+* What it found: the release of 7.36 t/h; none of 5.09, 3.52, 1.67 and 1.38 t/h. The report
+  says so, and passes over fetch runs made with the old limits.
+* Still to do in this step: check the limits on releases they were not set on.
 
 ## How a step is done
 

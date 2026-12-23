@@ -96,6 +96,8 @@ def fetch_problem(run_dir, record, site_id, site):
     tables = record.get("tables") or {}
     if settings.get("smallest_patch_pixels", 0) < 30 or "squares" not in tables:
         return "made by code older than the finished step 7"
+    if "median_of" not in settings:
+        return "made by code older than step 9, whose limits missed a known release of 7.36 t/h"
     problem = code_problem(record) or table_problem(run_dir, tables)
     if problem:
         return problem
@@ -152,6 +154,14 @@ def choose_runs(runs_dir, site_id):
             + skip_lines(skipped)
         )
     return emit, fetch, skipped
+
+
+def against_text(days):
+    """The earlier days a pass was compared with: one day, or the middle value of several."""
+    days = days.split(";")
+    if len(days) == 1:
+        return days[0]
+    return f"the middle of {', '.join(days[:-1])} and {days[-1]}"
 
 
 def skip_lines(skipped):
@@ -214,8 +224,8 @@ def fetch_part(run_dir, record, site_id):
         lines.append("No square was usable, so nothing was compared.")
     for row in sorted(usable, key=lambda row: (row["sensed_at"], row["tile"]), reverse=True):
         text = f"* {row['sensed_at'][:10]} {row['tile']}"
-        if row["reference_sensed_at"]:
-            text += f" against {row['reference_sensed_at'][:10]}"
+        if row["reference_days"]:
+            text += f" against {against_text(row['reference_days'])}"
         text += f": {row['comparison']}"
         if row["comparison"] == "dark patch near the site":
             text += (
@@ -228,15 +238,17 @@ def fetch_part(run_dir, record, site_id):
         else:
             text += f" ({row['compare_problem']})"
         lines.append(text)
-        for number, day in ((row["hot_pixels_target"], row["sensed_at"]), (row["hot_pixels_reference"], row["reference_sensed_at"])):
+        earlier = row["reference_days"].replace(";", ", ") if row["reference_days"] else ""
+        for number, day in ((row["hot_pixels_target"], row["sensed_at"][:10]), (row["hot_pixels_reference"], earlier)):
             if number and int(number):
                 lines.append(
-                    f"  * Hot spot on {day[:10]}: {count_text(int(number), 'pixel')} brighter in band 12 than in band 11,"
+                    f"  * Hot spot on {day}: {count_text(int(number), 'pixel')} brighter in band 12 than in band 11,"
                     f" nearest {row['hot_nearest_m']} m from the site. A flame can do this. Left out of the comparison."
                 )
     lines.append("")
-    lines.append("A dark patch is band 12 darker than band 11 predicts and darker than on the earlier pass of")
+    lines.append("A dark patch is band 12 darker than band 11 predicts and darker than on the earlier passes of")
     lines.append("the same orbit, where band 11 stayed the same. Methane does this, and so can other things.")
+    lines.append("With several earlier passes, the middle value of their changes is used, pixel by pixel.")
     return lines, squares
 
 
@@ -268,10 +280,14 @@ def build_report(site_id, emit, fetch, made_at, code, skipped):
         ),
         "* No other day. A plume can come and go within hours, so a check on one day says nothing",
         "  about another day.",
-        "* The limits of the comparison come from one site in one month and are not yet checked",
-        "  against known releases.",
+        "* Small releases. On the controlled releases of Stanford University in October and",
+        "  November 2021 near Ehrenberg, Arizona (Sherwin et al. 2023, doi:10.1038/s41598-023-30761-2),",
+        "  this comparison found the release of 7.36 t/h and none of the releases of 5.09, 3.52, 1.67",
+        "  and 1.38 t/h. A plume smaller than 7 t/h can be missed. The limits were set on that test",
+        "  and are not yet checked on releases they were not set on.",
     ]
-    years = sorted({row[key][:4] for row in squares for key in ("sensed_at", "reference_sensed_at") if row[key]})
+    days = [row["sensed_at"] for row in squares] + [day for row in squares for day in (row["reference_days"] or "").split(";")]
+    years = sorted({day[:4] for day in days if day})
     lines += ["", "## Sources", ""]
     emit_tables = emit_record["tables"]
     lines.append(

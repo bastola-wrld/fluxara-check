@@ -174,6 +174,8 @@ SQUARE_COLUMNS = [
     "reference_b11_file",
     "reference_b12_file",
     "reference_scl_file",
+    "references",
+    "reference_days",
     "comparison",
     "kept_pct",
     "noise",
@@ -194,6 +196,11 @@ JUDGED = ("l2a_product_id", "scl_file", "verdict", "clear_pct", "cloud_pct", "wa
 # At most this many earlier images of the same tile and orbit are judged when looking for a
 # reference. Judging costs a small scene class file of about 37 kB each.
 MOST_REFERENCE_TRIES = 6
+# A pass is compared with the middle value of up to this many usable earlier passes of the same
+# tile and orbit (D-052). On 23 Dec 2026, over the Stanford test site, the newest earlier pass of
+# 29 Oct 2021 was 19 Oct, the day of the release of 7.36 t/h: against it alone the old plume
+# showed as a bright patch of 28 pixels at the site, against the middle of three as 4.
+MEDIAN_OF = 3
 CAN_FAIL = (FetchError, requests.RequestException, rasterio.errors.RasterioError, ElementTree.ParseError, ValueError)
 
 
@@ -622,7 +629,10 @@ def read_square(square_dir, row, prefix=""):
 
 
 def compare_one(http, copernicus, site, image, row, images, known, square_dir, raw_dir):
-    """Compare a usable square with the newest usable earlier square of the same tile and orbit."""
+    """
+    Compare a usable square with the middle value of up to MEDIAN_OF usable earlier squares of
+    the same tile and orbit, the newest first. The reference columns name the newest of them.
+    """
     row["comparison"] = "not compared"
     if row["verdict"] not in ("usable",):
         row["compare_problem"] = f"the square is {row['verdict']}"
@@ -631,23 +641,27 @@ def compare_one(http, copernicus, site, image, row, images, known, square_dir, r
     if not candidates:
         row["compare_problem"] = "no earlier image of the same tile and orbit in the period"
         return
-    reference = None
+    chosen = []
     for tries, other in enumerate(candidates, start=1):
         found = reference_row(http, copernicus, site, other, known, square_dir, raw_dir)
         if found["verdict"] == "usable" and not found["problem"]:
-            reference = found
-            break
+            chosen.append(found)
+            if len(chosen) == MEDIAN_OF:
+                break
     row["reference_tries"] = tries
-    if reference is None:
+    if not chosen:
         row["compare_problem"] = f"none of the {count_text(tries, 'earlier image')} of the same tile and orbit is usable"
         return
+    reference = chosen[0]
     row["reference_product_id"] = reference["product_id"]
     row["reference_sensed_at"] = reference["sensed_at"]
     for key in ("b11", "b12", "scl"):
         row[f"reference_{key}_file"] = reference[f"{key}_file"]
+    row["references"] = len(chosen)
+    row["reference_days"] = ";".join(f"{found['sensed_at']:%Y-%m-%d}" for found in chosen)
     try:
         target, profile = read_square(square_dir, row)
-        earlier, _ = read_square(square_dir, row, "reference_")
+        earlier = [read_square(square_dir, found)[0] for found in chosen]
         facts = mbmp.compare(target, earlier, HALF_PIXELS, HALF_PIXELS)
     except (rasterio.errors.RasterioError, ValueError) as error:
         row["compare_problem"] = f"{type(error).__name__}: {error}"[:300]
@@ -663,6 +677,14 @@ def compare_one(http, copernicus, site, image, row, images, known, square_dir, r
         row["mbmp_file"] = f"{square_dir.name}/{name}"
 
 
+def against_text(days):
+    """The earlier days a pass was compared with: one day, or the middle value of several."""
+    days = days.split(";")
+    if len(days) == 1:
+        return days[0]
+    return f"the middle of {', '.join(days[:-1])} and {days[-1]}"
+
+
 def compare_lines(rows):
     """One line for each square that was looked at for a comparison, newest first."""
     lines = []
@@ -670,8 +692,8 @@ def compare_lines(rows):
         if row["comparison"] is None or row["verdict"] not in ("usable",):
             continue
         text = f"    {row['sensed_at']:%Y-%m-%d} {row['tile']}"
-        if row["reference_sensed_at"]:
-            text += f" against {row['reference_sensed_at']:%Y-%m-%d}"
+        if row["reference_days"]:
+            text += f" against {against_text(row['reference_days'])}"
         text += f": {row['comparison']}"
         if row["comparison"] == "dark patch near the site":
             text += (
@@ -683,7 +705,8 @@ def compare_lines(rows):
         else:
             text += f" ({row['compare_problem']})"
         lines.append(text)
-        hot = [(row["hot_pixels_target"] or 0, "this pass"), (row["hot_pixels_reference"] or 0, "the earlier pass")]
+        earlier = "the earlier passes" if (row["references"] or 1) > 1 else "the earlier pass"
+        hot = [(row["hot_pixels_target"] or 0, "this pass"), (row["hot_pixels_reference"] or 0, earlier)]
         hot = [f"{count_text(number, 'hot spot pixel')} on {which}" for number, which in hot if number]
         if hot:
             lines.append(f"      {' and '.join(hot)}, nearest {row['hot_nearest_m']} m from the site, left out")
@@ -775,8 +798,9 @@ def run_fetch(path, newest, limit, out_dir, http, out, clock=utc_now, sleep=time
             "judged_pixels": 2 * CENTRE_HALF,
             "cloud_limit": CLOUD_LIMIT,
             "water_limit": WATER_LIMIT,
-            "compared_with": "the newest usable earlier image of the same tile and orbit in the period",
+            "compared_with": "the middle value of up to median_of usable earlier images of the same tile and orbit in the period",
             "comparison_method": "MBMP after Varon et al. 2021, doi:10.5194/amt-14-2771-2021",
+            "median_of": MEDIAN_OF,
             "most_reference_tries": MOST_REFERENCE_TRIES,
             "kept_classes": list(mbmp.KEEP),
             "hot_ratio": mbmp.HOT_RATIO,

@@ -86,23 +86,25 @@ FETCH_SITE = {
 }
 FETCH_SETTINGS = {
     "b11_sigmas": 3.0, "catalogue_url": "https://stac.dataspace.copernicus.eu/v1/search", "cloud_limit": 0.05,
-    "collection": "sentinel-2-l1c", "compared_with": "the newest usable earlier image of the same tile and orbit in the period",
-    "comparison_method": "MBMP after Varon et al. 2021, doi:10.5194/amt-14-2771-2021", "dark_sigmas": 3.0,
+    "collection": "sentinel-2-l1c",
+    "compared_with": "the middle value of up to median_of usable earlier images of the same tile and orbit in the period",
+    "comparison_method": "MBMP after Varon et al. 2021, doi:10.5194/amt-14-2771-2021", "dark_sigmas": 2.0,
     "fewest_kept": 0.5, "hot_factor": 2.0, "hot_grow_pixels": 5, "hot_ratio": 1.0,
     "judged_from": "Level-2A scene classes (SCL) in the middle of the square", "judged_pixels": 50, "kept_classes": [2, 4, 5, 7],
-    "logins": 1, "most_images_per_site": 5, "most_reference_tries": 6, "near_m": 1000.0, "newest_pass_only": True,
+    "logins": 1, "median_of": 3, "most_images_per_site": 5, "most_reference_tries": 6, "near_m": 500.0, "newest_pass_only": True,
     "retries": 0, "smallest_patch_pixels": 30, "square_pixels": 200, "water_limit": 0.5,
 }
 
 
 def square(tile, product, reference, bright):
-    """A real row of s2_squares.csv of the run of 19:28, for one tile."""
+    """A real row of s2_squares.csv of the run of 19:28, for one tile, with the columns step 9 added."""
     row = dict.fromkeys(SQUARE_COLUMNS, "")
     row.update({
         "site_id": SITE_ID, "sensed_at": "2025-09-28T17:21:31.025000+00:00", "seen_at": "2025-09-28T17:35:22.745752+00:00",
         "platform": "sentinel-2c", "tile": tile, "product_id": product, "verdict": "usable", "clear_pct": "100.0",
         "cloud_pct": "0.0", "water_pct": "0.0", "other_pct": "0.0", "no_data_pixels": "0",
         "reference_product_id": reference, "reference_sensed_at": "2025-09-23T17:19:29.024000+00:00", "reference_tries": "1",
+        "references": "1", "reference_days": "2025-09-23",
         "comparison": "no dark patch near the site", "kept_pct": "100.0", "noise": "0.0166", "b11_noise": "0.0498",
         "dark_pixels": "432", "bright_patch_pixels": bright, "hot_pixels_target": "0", "hot_pixels_reference": "0",
         "mbmp_file": f"site_0001/{product}_MBMP.tif",
@@ -186,7 +188,8 @@ def test_the_report_of_the_real_runs(runs):
         "  * 2025-09-28 17:21 UTC sentinel-2c: usable (2 squares)",
         "* 2025-09-28 14SKA against 2025-09-23: no dark patch near the site (noise 0.0166, biggest bright patch 6 pixels)",
         "* 2025-09-28 13SGR against 2025-09-23: no dark patch near the site (noise 0.0166, biggest bright patch 10 pixels)",
-        "* No small plume: a dark patch needs 30 or more pixels of 20 m, within 1 km of the site.",
+        "* No small plume: a dark patch needs 30 or more pixels of 20 m, within 0.5 km of the site.",
+        "  this comparison found the release of 7.36 t/h and none of the releases of 5.09, 3.52, 1.67",
         "* EMIT run 20261223T193628Z, commit 61669ba: emit_plumes.csv sha256 "
         + json.loads((runs / "20261223T193628Z" / "run.json").read_text())["tables"]["plumes"]["sha256"][:16]
         + ", emit_looks.csv sha256 "
@@ -253,6 +256,8 @@ def test_the_newest_usable_runs_are_taken_and_every_newer_one_passed_over_is_nam
     make_fetch(runs, "20261223T200200Z", site=failed)
     old_limits = dict(FETCH_SETTINGS, smallest_patch_pixels=5, hot_grow_pixels=2)
     make_fetch(runs, "20261223T200300Z", settings=old_limits)
+    step_8 = {key: value for key, value in FETCH_SETTINGS.items() if key not in ("median_of",)}
+    make_fetch(runs, "20261223T200350Z", settings=dict(step_8, dark_sigmas=3.0, near_m=1000.0))
     edited = make_fetch(runs, "20261223T200400Z")
     with (edited / "s2_squares.csv").open("a", encoding="utf-8") as handle:
         handle.write("one more line\n")
@@ -266,6 +271,7 @@ def test_the_newest_usable_runs_are_taken_and_every_newer_one_passed_over_is_nam
         ("20261223T200000Z", "emit", "made from code changed since commit 61669ba"),
         ("20261223T200500Z", "fetch", "s2_squares.csv is missing"),
         ("20261223T200400Z", "fetch", "s2_squares.csv was changed after the run"),
+        ("20261223T200350Z", "fetch", "made by code older than step 9, whose limits missed a known release of 7.36 t/h"),
         ("20261223T200300Z", "fetch", "made by code older than the finished step 7"),
         ("20261223T200200Z", "fetch", "2 images of the site could not be fetched"),
         ("20261223T200100Z", "fetch", "made from code changed since commit d2dff21"),
@@ -375,3 +381,20 @@ def test_the_report_command_says_why_it_cannot_write_a_report(tmp_path, capsys):
         "No usable emit run holds demo-whole. Run: fluxara-check emit <site list>",
     ]
     assert list((tmp_path / "data" / "runs").iterdir()) == []
+
+
+def test_a_pass_compared_with_three_earlier_passes_names_them_all(tmp_path):
+    runs = tmp_path / "runs"
+    make_emit(runs, "20261223T193628Z")
+    rows = copy.deepcopy(SQUARES)
+    rows[0].update({"references": "3", "reference_days": "2025-09-23;2025-09-18;2024-12-30",
+                    "hot_pixels_reference": "2", "hot_nearest_m": "391"})
+    make_fetch(runs, "20261223T192834Z", rows=rows)
+    text, _ = write(runs)
+    assert (
+        "* 2025-09-28 13SGR against the middle of 2025-09-23, 2025-09-18 and 2024-12-30: no dark patch near the site"
+        " (noise 0.0166, biggest bright patch 10 pixels)"
+    ) in text
+    assert "  * Hot spot on 2025-09-23, 2025-09-18, 2024-12-30: 2 pixels brighter in band 12 than in band 11," in text
+    assert "* Contains modified Copernicus Sentinel data 2024, 2025." in text  # the year of every image used
+    assert "With several earlier passes, the middle value of their changes is used, pixel by pixel." in text

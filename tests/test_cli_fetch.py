@@ -16,7 +16,9 @@ from fluxara_check import sentinel2
 from fluxara_check.cdse import Copernicus as Login
 from fluxara_check.cli import (
     SQUARE_COLUMNS,
+    against_text,
     choose,
+    compare_one,
     earlier_images,
     main,
     reference_row,
@@ -225,17 +227,18 @@ def test_fetch_writes_a_run_record_without_any_secret(tmp_path, band, clear):
         "judged_pixels": 50,
         "cloud_limit": 0.05,
         "water_limit": 0.5,
-        "compared_with": "the newest usable earlier image of the same tile and orbit in the period",
+        "compared_with": "the middle value of up to median_of usable earlier images of the same tile and orbit in the period",
         "comparison_method": "MBMP after Varon et al. 2021, doi:10.5194/amt-14-2771-2021",
+        "median_of": 3,
         "most_reference_tries": 6,
         "kept_classes": [2, 4, 5, 7],
         "hot_ratio": 1.0,
         "hot_factor": 2.0,
         "hot_grow_pixels": 5,
-        "dark_sigmas": 3.0,
+        "dark_sigmas": 2.0,
         "b11_sigmas": 3.0,
         "smallest_patch_pixels": 30,
-        "near_m": 1000.0,
+        "near_m": 500.0,
         "fewest_kept": 0.5,
         "logins": 1,
         "retries": 0,
@@ -384,7 +387,7 @@ def test_a_darker_band_12_at_the_site_is_a_dark_patch(tmp_path, clear, capsys):
     out = capsys.readouterr().out
     line = re.search(r"    2026-12-23 32SKA against 2026-12-21: dark patch near the site \((\d+) pixels, 0 m from the site, strength (\S+), noise (\S+)\)", out)
     assert line, out
-    assert 55 <= int(line.group(1)) <= 64
+    assert 55 <= int(line.group(1)) <= 70  # the block of 64, and at 2 times the noise a few pixels touching it
     assert -0.17 < float(line.group(2)) < -0.13
     assert 0.01 < float(line.group(3)) < 0.02
     row = squares_of(run_dir)[("2026-12-23", "32SKA")]
@@ -451,3 +454,53 @@ def test_a_busy_catalogue_does_not_leave_squares_not_judged(tmp_path, band, clea
     record = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
     assert record["fetch"]["catalogue_retries"] == 3
     assert {row["verdict"] for row in squares_of(run_dir).values()} == {"usable"}
+
+
+def square_files(square_dir, name, seed, plume=False, cloud=False):
+    """A made up square of 200 pixels on disk, as fetch keeps it, and the row that names its files."""
+    rng = numpy.random.default_rng(seed)
+    b11 = 4800 * (1 + 0.015 * rng.standard_normal((200, 200)))
+    b12 = 0.78 * b11 * (1 + 0.015 * rng.standard_normal((200, 200)))
+    if plume:
+        b12[98:106, 98:106] *= 0.9
+    scl = numpy.full((200, 200), 9 if cloud else 5)
+    row = {"product_id": name, "verdict": "cloud" if cloud else "usable", "problem": None}
+    for key, values in (("b11", b11), ("b12", b12), ("scl", scl)):
+        with rasterio.open(
+            square_dir / f"{name}_{key}.tif", "w", driver="GTiff", width=200, height=200, count=1, dtype="float32",
+            crs="EPSG:32632", transform=rasterio.transform.from_origin(WEST_M, NORTH_M, 20, 20),
+        ) as square:
+            square.write(values.astype("float32"), 1)
+        row[f"{key}_file"] = f"{square_dir.name}/{name}_{key}.tif"
+    return row
+
+
+WEST_M, NORTH_M = 212980, 3525180
+
+
+def test_a_pass_is_compared_with_the_middle_of_its_three_newest_usable_earlier_passes(tmp_path):
+    square_dir = tmp_path / "squares" / "site_0001"
+    square_dir.mkdir(parents=True)
+    days = ["2026-12-21", "2026-12-18", "2026-12-16", "2026-12-13", "2026-12-11"]
+    images = [
+        {"product_id": f"P{day}", "tile": "32SKA", "relative_orbit": 22, "sensed_at": datetime.fromisoformat(f"{day}T10:23:39+00:00")}
+        for day in ["2026-12-23", *days]
+    ]
+    known = {}
+    for number, image in enumerate(images[1:], start=1):
+        row = square_files(square_dir, image["product_id"], number, cloud=image["sensed_at"].day in (18,))
+        known[image["product_id"]] = {**row, "sensed_at": image["sensed_at"]}
+    row = {name: None for name in SQUARE_COLUMNS}
+    row.update(square_files(square_dir, "P2026-12-23", 0, plume=True))
+    compare_one(None, None, None, images[0], row, images, known, square_dir, tmp_path / "raw")
+    assert row["comparison"] == "dark patch near the site"
+    assert (row["references"], row["reference_tries"]) == (3, 4)  # the cloudy pass of 18 Dec is passed over
+    assert row["reference_days"] == "2026-12-21;2026-12-16;2026-12-13"
+    assert row["reference_product_id"] == "P2026-12-21"
+    assert row["mbmp_file"] == "site_0001/P2026-12-23_MBMP.tif"
+
+
+def test_the_earlier_days_are_named_one_or_as_a_middle_value():
+    assert against_text("2026-12-21") == "2026-12-21"
+    assert against_text("2026-12-21;2026-12-16") == "the middle of 2026-12-21 and 2026-12-16"
+    assert against_text("2026-12-21;2026-12-16;2026-12-13") == "the middle of 2026-12-21, 2026-12-16 and 2026-12-13"

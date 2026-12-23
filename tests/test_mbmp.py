@@ -48,13 +48,21 @@ def test_a_patch_at_the_site_is_found_with_its_size_strength_and_distance():
     assert facts["patch_distance_m"] == 0
 
 
-def test_a_patch_just_inside_one_km_counts_and_one_further_out_does_not():
-    inside = mbmp.compare(with_patch(ground(1), 100, 148), ground(2), SITE, SITE)
+def test_a_patch_just_inside_500_m_counts_and_one_further_out_does_not():
+    inside = mbmp.compare(with_patch(ground(1), 100, 124), ground(2), SITE, SITE)
     assert inside["comparison"] == "dark patch near the site"
-    assert inside["patch_distance_m"] == 960
-    outside = mbmp.compare(with_patch(ground(1), 100, 160), ground(2), SITE, SITE)
+    assert inside["patch_distance_m"] == 480
+    outside = mbmp.compare(with_patch(ground(1), 100, 127), ground(2), SITE, SITE)
     assert outside["comparison"] == "no dark patch near the site"
     assert outside["dark_pixels"] >= 30
+
+
+def test_a_patch_between_2_and_3_times_the_noise_counts():
+    # The release of 7.36 t/h of 19 Oct 2021 lay mostly between 2 and 4 times the noise.
+    target = with_patch(ground(1), 95, 95, size=10, loss=0.055)
+    facts = mbmp.compare(target, ground(2), SITE, SITE)
+    assert facts["comparison"] == "dark patch near the site"
+    assert -3 * facts["noise"] < facts["patch_strength"] < -2 * facts["noise"]
 
 
 def test_a_patch_smaller_than_30_pixels_does_not_count():
@@ -63,15 +71,24 @@ def test_a_patch_smaller_than_30_pixels_does_not_count():
     assert facts["dark_pixels"] >= 25
 
 
-def test_a_dark_patch_must_be_bigger_than_the_biggest_bright_patch_of_the_same_square():
+def test_a_dark_patch_must_be_bigger_than_the_biggest_bright_patch_near_the_site():
     target = with_patch(ground(1), 98, 98)  # 64 dark pixels at the site
-    target["b12"][20:30, 20:30] *= 1.1  # 100 bright pixels far from the site, as changed ground can make
+    target["b12"][110:120, 110:120] *= 1.1  # 100 bright pixels 280 m away, as changed ground can make
     facts = mbmp.compare(target, ground(2), SITE, SITE)
     assert facts["bright_patch_pixels"] >= 80
     assert facts["comparison"] == "no dark patch near the site"
-    target["b12"][20:30, 20:30] /= 1.1
-    target["b12"][20:25, 20:30] *= 1.1  # 50 bright pixels: now the dark patch is the bigger one
+    target["b12"][110:120, 110:120] /= 1.1
+    target["b12"][110:115, 110:120] *= 1.1  # 50 bright pixels: now the dark patch is the bigger one
     assert mbmp.compare(target, ground(2), SITE, SITE)["comparison"] == "dark patch near the site"
+
+
+def test_a_bright_field_far_from_the_site_does_not_hide_a_patch():
+    # On 9 Oct 2021 changed fields 1 to 2 km from the stack made a bright patch of 2443 pixels.
+    target = with_patch(ground(1), 98, 98)
+    target["b12"][0:40, 0:60] *= 1.1
+    facts = mbmp.compare(target, ground(2), SITE, SITE)
+    assert facts["comparison"] == "dark patch near the site"
+    assert facts["bright_patch_pixels"] < 30
 
 
 def test_the_hot_spot_of_21_september_on_the_earlier_pass_is_left_out_and_counted():
@@ -205,3 +222,53 @@ def test_patches_join_pixels_that_touch_by_a_corner():
 
 def test_nearest_m_counts_pixels_of_20_m():
     assert mbmp.nearest_m([(103, 104), (100, 130)], 100, 100) == 100.0
+
+
+def test_one_earlier_pass_as_a_dict_or_a_list_gives_the_same_facts():
+    target = with_patch(ground(1), 98, 98)
+    alone = mbmp.compare(target, ground(2), SITE, SITE)
+    listed = mbmp.compare(target, [ground(2)], SITE, SITE)
+    assert alone.pop("picture").tolist() == listed.pop("picture").tolist()
+    assert alone == listed
+    assert alone["references"] == 1
+
+
+def test_a_patch_is_found_against_the_middle_value_of_three_earlier_passes():
+    facts = mbmp.compare(with_patch(ground(1), 98, 98), [ground(2), ground(3), ground(4)], SITE, SITE)
+    assert facts["references"] == 3
+    assert facts["comparison"] == "dark patch near the site"
+    assert 50 <= facts["patch_pixels"] <= 64
+
+
+def test_an_earlier_pass_with_a_plume_of_its_own_is_outvoted_by_the_other_two():
+    # The real case of 29 Oct 2021: its newest earlier pass, 19 Oct, held the release of 7.36 t/h.
+    plume_day = with_patch(ground(2), 98, 98)
+    alone = mbmp.compare(ground(1), plume_day, SITE, SITE)
+    assert alone["bright_patch_pixels"] >= 30  # the old plume shows as bright ground at the site
+    three = mbmp.compare(ground(1), [plume_day, ground(3), ground(4)], SITE, SITE)
+    assert three["bright_patch_pixels"] < 30
+    assert three["comparison"] == "no dark patch near the site"
+
+
+def test_a_hot_spot_on_any_earlier_pass_is_left_out_and_counted():
+    flame = ground(3)
+    flame["b11"][108, 89], flame["b12"][108, 89] = 6638, 9580
+    facts = mbmp.compare(ground(1), [flame, ground(2), ground(4)], SITE, SITE)
+    assert facts["hot_pixels_reference"] == 1
+    assert numpy.isnan(facts["picture"][108, 89])
+
+
+def test_cloud_on_any_earlier_pass_is_left_out():
+    cloudy = ground(3)
+    cloudy["scl"][90:110, 90:110] = 9
+    facts = mbmp.compare(with_patch(ground(1), 98, 98), [cloudy, ground(2), ground(4)], SITE, SITE)
+    assert facts["comparison"] == "no dark patch near the site"
+    assert numpy.isnan(facts["picture"][100, 100])
+
+
+def test_no_earlier_pass_or_earlier_passes_of_another_size_are_refused():
+    with pytest.raises(ValueError, match="no earlier pass"):
+        mbmp.compare(ground(1), [], SITE, SITE)
+    small = {key: value[:100, :100] for key, value in ground(3).items()}
+    with pytest.raises(ValueError, match="differ in size"):
+        mbmp.compare(ground(1), [ground(2), small], SITE, SITE)
