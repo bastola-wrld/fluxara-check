@@ -103,6 +103,9 @@ committed straight to main. From step 4 on every step has its own branch and pul
   edge of the flame 60 m from it. Bright patches, which the ground alone makes, reached 27
   pixels near the site. So 100 m around a hot spot is left out, and a dark patch needs 30
   pixels and must be bigger than the biggest bright patch of its square.
+* Real run, 23 December 2026, first demo site: the newest pass of 28 September 2025 was
+  compared with 23 September on both tiles, no dark patch near the site, noise 0.0166. A
+  first run lost two sites to failed name lookups on the home network and was run again.
 
 ## How a step is done
 
@@ -111,5 +114,7 @@ committed straight to main. From step 4 on every step has its own branch and pul
    of the code that the tests must catch.
 3. The owner pastes the blocks on a new branch, runs the hash check and the tests, runs the
    command for real and commits.
-4. A pull request with the text of the step is opened and merged when the checks are green.
+4. A pull request with the text of the step is opened and merged when the checks are green
+   and the step has been checked on real data. Step 7 was merged once too early, as pull
+   request 4, and its limits were fixed in pull request 5.
 5. The step gets its section in this file.
