@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+.venv
+.pytest_cache/
+.ruff_cache/
+.DS_Store
+
+# Secrets, customers' site lists and data never enter git
+.env
+data/
+customers/
+*.pt
+*.pth
+*.ckpt
+*.tif
+*.jp2
+*.nc4
