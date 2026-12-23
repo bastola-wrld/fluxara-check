@@ -242,6 +242,7 @@ def test_a_real_entry_is_read_as_the_catalogue_gives_it():
         "sun_elevation_deg": 31.995678303302,
         "product_id": NEWEST,
         "datastrip_id": "S2C_OPER_MSI_L1C_DS_2CPS_20261223T120816_S20261223T101452_N05.13",
+        "datatake_id": "GS2C_20261223T101431_012004_N05.13",
         "processing_version": "05.13",
         "processed_at": datetime(2026, 12, 23, 12, 8, 16, tzinfo=UTC),
     }

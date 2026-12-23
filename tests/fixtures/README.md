@@ -17,6 +17,10 @@ Copernicus entries are Copernicus Sentinel data 2026.
   passes of 23 and 21 December 2026, each as tiles 32SKA and 31SGR. Page 1 names page 2
   as its next page, and page 2 names a third.
 
+* `s2_l2a_page1.json`: the first page of the catalogue's answer for Level-2A images of the
+  third demo site, asked on 23 December 2026 with one image to a page. It holds the
+  Level-2A image of tile 32SKA of 2026-12-21, made from the Level-1C image in
+  `s2_small_page2.json`, with the same recording and strip start.
 * `s2_tile_metadata_short.xml`: made for the tests from the real metadata file of tile
   32SKA of 2026-12-21, which the owner fetched with his login on 23 December 2026. The values
   are the real ones that the probe printed. The layout around them is shortened.

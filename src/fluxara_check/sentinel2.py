@@ -174,11 +174,51 @@ def parse_image(feature):
         "sun_elevation_deg": properties.get("view:sun_elevation"),
         "product_id": name,
         "datastrip_id": properties.get("eopf:datastrip_id"),
+        "datatake_id": properties.get("eopf:datatake_id"),
         "processing_version": properties.get("processing:version"),
         "processed_at": to_utc_time(processed) if processed else None,
         "rings": rings,
         "files": {name: https_address(assets.get(key)) for name, key in files.items()},
     }
+
+
+L2A_COLLECTION = "sentinel-2-l2a"
+
+
+def strip_start(datastrip_id):
+    """'S2B_OPER_MSI_L1C_DS_2BPS_20261221T135444_S20261221T102342_N05.13' -> 'S20261221T102342'."""
+    for part in (datastrip_id or "").split("_"):
+        if len(part) == 16 and part.startswith("S2") and part[9] == "T":
+            return part
+    return None
+
+
+def l2a_params(site, image):
+    """What we ask for the Level-2A image of a square: the same small box, the same moment."""
+    params = image_params(site, image["sensed_at"].date())
+    moment = image["sensed_at"]
+    first = (moment - timedelta(minutes=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    last = (moment + timedelta(minutes=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return {**params, "collections": L2A_COLLECTION, "datetime": f"{first}/{last}"}
+
+
+def find_l2a(http, site, image, raw_dir):
+    """
+    The Level-2A entries made from the same recording, tile and strip as a Level-1C image.
+    On 23 Dec 2026 a Level-2A entry carried the same eopf:datatake_id as its Level-1C image,
+    and its eopf:datastrip_id ended with the same strip start (S20261221T102342), so even
+    a tile that comes twice in one pass finds its own Level-2A image.
+    """
+    features, _ = fetch_features(http, l2a_params(site, image), raw_dir)
+    wanted = (image["datatake_id"], image["tile"], strip_start(image["datastrip_id"]))
+    found = {}
+    for feature in features:
+        properties = (feature.get("properties") or {}) if isinstance(feature, dict) else {}
+        tile = (properties.get("grid:code") or "").removeprefix("MGRS-")
+        key = (properties.get("eopf:datatake_id"), tile, strip_start(properties.get("eopf:datastrip_id")))
+        if all(wanted) and key == wanted:
+            found[feature.get("id")] = feature
+    return [found[name] for name in sorted(found)]
 
 
 def same_tile(image):

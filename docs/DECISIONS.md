@@ -3,7 +3,7 @@
 One line for each choice. A decision is changed by adding a new line, never by editing an
 old one.
 
-D-001 to D-028 were proposed by Claude on 23 December 2026. Committing this file means the
+D-001 to D-033 were proposed by Claude on 23 December 2026. Committing this file means the
 owner accepts them. Strike any he does not accept before the first commit.
 
 | No | Date | Decision | Why |
@@ -36,3 +36,8 @@ owner accepts them. Strike any he does not accept before the first commit.
 | D-026 | 2026-12-23 | The login comes from CDSE_USERNAME and CDSE_PASSWORD in .env. The token is kept in memory only, renewed two minutes before it runs out, and sent only to https addresses of dataspace.copernicus.eu | A token lasted 30 minutes on 23 December 2026. Redirects are followed by our own code so that the token never reaches another host |
 | D-027 | 2026-12-23 | The time a site was seen is the SENSING_TIME in the tile's own metadata | For the image of 2026-12-21 over the third demo site it was 8.4 minutes after the time the catalogue gives |
 | D-028 | 2026-12-23 | fetch takes at most 5 images per site by default, newest first. --newest takes only the images of the newest pass | Each image costs a download of about 37 MB, so a first run stays small |
+| D-029 | 2026-12-23 | Whether a site can be seen is judged from the Level-2A scene classes (SCL) in the middle 1 km of the square, 50 by 50 pixels of 20 m, never from the cloud cover of the tile | On 23 December 2026 four tiles gave 20 to 81 percent cloud while the middle 1 km of their squares had none |
+| D-030 | 2026-12-23 | A square is no data when one pixel of the middle has no data or is defective, cloud when 5 percent or more is cloud, cloud shadow or thin cirrus, water when half or more is water, and usable otherwise | In 11 squares of 5 sites the clear ones had 0 percent cloud and the cloudy ones 42 percent or more. The limits are a first choice and must be checked against more squares |
+| D-031 | 2026-12-23 | A pass takes the worst verdict of its squares that have data | In Algeria on 23 December 2026 the two tiles of one pass gave 42 and 93 percent cloud over the same place |
+| D-032 | 2026-12-23 | The Level-2A image of a square is the one with the same recording (eopf:datatake_id), tile and strip start. A square with no match or more than one match is not judged | The real pair of 21 December 2026 shares all three. A tile that comes twice in a pass comes from two strips, and the strip start tells them apart |
+| D-033 | 2026-12-23 | Water is a verdict of its own, not usable ground | The fifth demo site is open sea, and band 12 is dark over water. What to do with water is decided at the methane step |

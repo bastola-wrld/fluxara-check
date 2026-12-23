@@ -17,9 +17,10 @@ Early. What works today:
 * The Sentinel 2 images that the Copernicus catalogue holds of each site.
 * The newest images of each site downloaded with your Copernicus login, cut to a square of
   4 km around the site, with the moment the satellite saw it.
+* A verdict for each square and each pass: usable, cloud, water or no data.
 
-What does not exist yet: any judgement of cloud, any detection of our own, any report. Do
-not show this to a customer.
+What does not exist yet: any detection of our own, any report. Do not show this to a
+customer.
 
 ## Run it
 
@@ -115,7 +116,13 @@ What `fetch` says:
   catalogue gives.
 * `b11_zero_pixels` and `b12_zero_pixels` count pixels with no data in the square. Above 0
   the site may lie at the edge of the picture.
-* Cloud is not judged yet, and a square is not a search for methane.
+* `verdict` comes from the Level-2A scene classes in the middle 1 km around the site: no data
+  if one pixel has no data, cloud if 5 percent or more is cloud, cloud shadow or thin cirrus,
+  water if half or more is water, usable otherwise. The shares are in the same row.
+* A pass gets the worst verdict of its squares that have data, because two tiles of one pass
+  can disagree about cloud over the same place.
+* The scene classes are ESA's own guess. Look at a square before you trust a verdict near a
+  limit. A usable square is not a search for methane.
 * Each download is tried again up to three times when the network drops.
 
 ## The site list
@@ -144,6 +151,7 @@ with its line number and stops.
 | `src/fluxara_check/sentinel2.py` | Asks the Copernicus catalogue for the Sentinel 2 images of a site |
 | `src/fluxara_check/cdse.py` | Logs in to the Copernicus Data Space and downloads files |
 | `src/fluxara_check/squares.py` | Cuts the square around a site from a band and reads a tile's metadata |
+| `src/fluxara_check/judge.py` | Judges a square from its scene classes: usable, cloud, water or no data |
 | `src/fluxara_check/geometry.py` | Search box around a site, distance from a site to an outline |
 | `src/fluxara_check/tables.py` | Writes sorted tables and their hashes |
 | `src/fluxara_check/runs.py` | Run folders and run records |
@@ -172,11 +180,11 @@ Parts of the code are written with Claude, then read, run and changed by the own
 
 ## Next steps
 
-1. Usable or not for each square: is the site inside the picture and free of cloud. Uses the
-   cloud classes of Level-2A and a picture of each square to check by eye.
+1. Our own MBMP on usable squares: compare band 12 with band 11 and with a clear image of
+   the same orbit, and see what stands out at the site.
 2. A one page report for one site, with its run record.
-3. Our own MBMP on one image, then the smallest leak each image could have shown, checked
-   against the Stanford controlled releases.
+3. The smallest leak each usable image could have shown, checked against the Stanford
+   controlled releases.
 4. A reviewed report, sent by email.
 
 Open points from the EMIT step: a less sure look can only be settled by reading the scene
@@ -190,3 +198,7 @@ each image.
 Open points from the fetch step: reading only the square straight from the service failed
 twice, so each image costs a download of about 37 MB. The square around the third demo site
 holds values up to 18718 in band 12, far above sand, and the reason is not known yet.
+
+Open points from the judging step: the limits come from 11 squares of 5 sites, and the
+scene classes of two tiles of one pass can disagree. A picture of each square is drawn by a
+probe for now, not by the product.

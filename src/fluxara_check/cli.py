@@ -26,6 +26,13 @@ from fluxara_check.emit_scenes import (
     find_looks,
     link_plumes,
 )
+from fluxara_check.judge import (
+    CENTRE_HALF,
+    CLOUD_LIMIT,
+    WATER_LIMIT,
+    judge,
+    pass_verdict,
+)
 from fluxara_check.runs import code_version, start_run, write_run_record
 from fluxara_check.sentinel2 import (
     CATALOGUE_URL,
@@ -34,6 +41,8 @@ from fluxara_check.sentinel2 import (
     SEARCH_RADIUS_KM,
     CatalogueError,
     find_images,
+    find_l2a,
+    https_address,
 )
 from fluxara_check.sites import SiteListError, read_sites
 from fluxara_check.squares import HALF_PIXELS, cut_square, read_tile_metadata
@@ -121,7 +130,10 @@ FETCH_NOTE = (
     "(Level-1C). The whole bands were downloaded and then thrown away. Only the squares are kept.\n"
     "seen_at is the moment the satellite saw the tile, from the tile's own metadata.\n"
     "Pixels with the value 0 hold no data: the site may lie at the edge of the picture.\n"
-    "Whether cloud covers the site is not judged yet. A square is not a search for methane."
+    "The verdict comes from the Level-2A scene classes in the middle 1 km around the site:\n"
+    "usable, cloud, water or no data. A pass gets the worst verdict of its squares. The scene\n"
+    "classes are ESA's own guess and two tiles of one pass can disagree, so look at a square\n"
+    "before you trust a verdict near a limit. A usable square is not a search for methane."
 )
 SQUARE_COLUMNS = [
     "site_id",
@@ -140,7 +152,16 @@ SQUARE_COLUMNS = [
     "b12_file",
     "b12_sha256",
     "b12_zero_pixels",
+    "l2a_product_id",
+    "scl_file",
+    "verdict",
+    "clear_pct",
+    "cloud_pct",
+    "water_pct",
+    "other_pct",
+    "no_data_pixels",
     "problem",
+    "judge_problem",
 ]
 CAN_FAIL = (FetchError, requests.RequestException, rasterio.errors.RasterioError, ElementTree.ParseError, ValueError)
 
@@ -469,6 +490,46 @@ def choose(images, newest, limit):
     return ordered[:limit]
 
 
+def judge_one(http, copernicus, site, image, square_dir, raw_dir, row):
+    """Find the Level-2A image of a square, cut the same square of its scene classes and judge it."""
+    try:
+        found = find_l2a(http, site, image, raw_dir / image["product_id"])
+        if not found or len(found) > 1:
+            row["judge_problem"] = f"{len(found)} Level-2A images match this square"
+            return
+        address = https_address((found[0].get("assets") or {}).get("SCL_20m"))
+        if not address:
+            row["judge_problem"] = "the Level-2A image gives no https address for its scene classes"
+            return
+        name = f"{image['product_id']}_SCL.tif"
+        cut_square(copernicus.get(address), site.latitude, site.longitude, square_dir / name)
+        with rasterio.open(square_dir / name) as square:
+            row.update(judge(square.read(1)))
+        row["l2a_product_id"] = found[0].get("id")
+        row["scl_file"] = f"{square_dir.name}/{name}"
+    except (CatalogueError, *CAN_FAIL) as error:
+        row["judge_problem"] = f"{type(error).__name__}: {error}"[:300]
+
+
+def pass_lines(rows):
+    """One line for each pass, newest first: its verdict and the shares behind it."""
+    lines = []
+    passes = sorted({(row["sensed_at"], row["platform"]) for row in rows}, reverse=True)
+    for moment, platform in passes:
+        squares = [row for row in rows if (row["sensed_at"], row["platform"]) == (moment, platform)]
+        verdict = pass_verdict([row["verdict"] or "not judged" for row in squares])
+        judged = [row for row in squares if row["verdict"] in ("usable", "water", "cloud")]
+        text = f"    {moment:%Y-%m-%d %H:%M} {platform}: {verdict}"
+        if judged:
+            share = "water_pct" if verdict == "water" else "cloud_pct" if verdict == "cloud" else "clear_pct"
+            low, high = min(row[share] for row in judged), max(row[share] for row in judged)
+            word = share.removesuffix("_pct")
+            spread = f"{low:g}" if low == high else f"{low:g} to {high:g}"
+            text += f" ({word} {spread} percent in the middle 1 km, {count_text(len(squares), 'square')})"
+        lines.append(text)
+    return lines
+
+
 def fetch_one(copernicus, site, image, square_dir):
     """Fetch one image's metadata and two bands and cut the squares. Returns one table row."""
     row = {name: None for name in SQUARE_COLUMNS}
@@ -520,6 +581,12 @@ def run_fetch(path, newest, limit, out_dir, http, out, clock=utc_now, sleep=time
         chosen = choose(images, newest, limit)
         square_dir = run_dir / "squares" / f"site_{number:04d}"
         site_rows = [fetch_one(copernicus, site, image, square_dir) for image in chosen]
+        for image, row in zip(chosen, site_rows, strict=True):
+            if row["problem"]:
+                row["verdict"] = "not judged"
+            else:
+                judge_one(http, copernicus, site, image, square_dir, run_dir / "raw" / f"site_{number:04d}" / "l2a", row)
+                row["verdict"] = row["verdict"] or "not judged"
         rows += site_rows
         failed = [row for row in site_rows if row["problem"]]
         record.update({"image_search": counts, "chosen": len(chosen), "failed": len(failed)})
@@ -538,6 +605,13 @@ def run_fetch(path, newest, limit, out_dir, http, out, clock=utc_now, sleep=time
             screen.append(f"  Seen {min(gaps):.1f} to {max(gaps):.1f} minutes after the recording started")
         if failed:
             screen.append(f"  Note: {count_text(len(failed), 'image')} could not be fetched: {failed[0]['problem']}")
+        usable = sum(1 for line in pass_lines(site_rows) if ": usable" in line)
+        passes = len({(row["sensed_at"], row["platform"]) for row in site_rows})
+        screen.append(f"  Usable passes: {usable} of {passes}")
+        screen += pass_lines(site_rows)
+        unjudged = [row for row in site_rows if row["judge_problem"]]
+        if unjudged:
+            screen.append(f"  Note: {count_text(len(unjudged), 'square')} not judged: {unjudged[0]['judge_problem']}")
 
     table = run_dir / "s2_squares.csv"
     table_hash = write_table(rows, SQUARE_COLUMNS, table, sort_by=["site_id", "sensed_at", "tile", "product_id"])
@@ -554,6 +628,10 @@ def run_fetch(path, newest, limit, out_dir, http, out, clock=utc_now, sleep=time
             "newest_pass_only": newest,
             "most_images_per_site": limit,
             "square_pixels": 2 * HALF_PIXELS,
+            "judged_from": "Level-2A scene classes (SCL) in the middle of the square",
+            "judged_pixels": 2 * CENTRE_HALF,
+            "cloud_limit": CLOUD_LIMIT,
+            "water_limit": WATER_LIMIT,
             "logins": copernicus.logins,
             "retries": copernicus.retries,
         },
