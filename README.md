@@ -15,8 +15,10 @@ Early. What works today:
 * The days on which EMIT looked at each site, plume or no plume.
 * The plumes NASA reports near each site, joined to the look they came from.
 * The Sentinel 2 images that the Copernicus catalogue holds of each site.
+* The newest images of each site downloaded with your Copernicus login, cut to a square of
+  4 km around the site, with the moment the satellite saw it.
 
-What does not exist yet: any pixel of an image, any detection of our own, any report. Do
+What does not exist yet: any judgement of cloud, any detection of our own, any report. Do
 not show this to a customer.
 
 ## Run it
@@ -27,9 +29,11 @@ not show this to a customer.
     uv run fluxara-check sites examples/sites.csv
     uv run fluxara-check emit examples/sites.csv
     uv run fluxara-check s2 examples/sites.csv
+    uv run fluxara-check fetch examples/sites.csv --newest
 
 `sites` checks the list and asks nobody. `emit` asks NASA's public search service, and `s2`
 asks the catalogue of the Copernicus Data Space. Both need the internet and no login.
+`fetch` downloads images and needs your Copernicus login in `.env` (see `.env.example`).
 For each site `emit` prints lines like these:
 
     demo-whole: 2025-09-01 to 2025-09-30, 30 days
@@ -53,6 +57,11 @@ Every run gets its own folder and never overwrites an older one. An `emit` run:
 
 An `s2` run holds `s2_images.csv` in place of the two EMIT tables, with one line for each
 image of a site, and the catalogue's answers under `raw`.
+
+A `fetch` run holds `s2_squares.csv`, with one line for each image, and the squares under
+`squares`, as small GeoTIFF files of bands 11 and 12. The whole bands are thrown away.
+`--newest` takes only the newest pass of each site. Without it `fetch` takes the newest
+images, at most `--limit` of them (default 5).
 
 Use `--radius-km 2` with `emit` for another distance and `--out somewhere` for another
 folder. The `data` folder is never committed.
@@ -99,6 +108,16 @@ What `s2` says:
 * An image of a site is not a search for methane. Nothing here says that gas was there, or
   that it was not.
 
+What `fetch` says:
+
+* `seen_at` is the moment the satellite saw the tile, from the tile's own metadata. For the
+  image of 2026-12-21 over the third demo site it was 8.4 minutes after the time that the
+  catalogue gives.
+* `b11_zero_pixels` and `b12_zero_pixels` count pixels with no data in the square. Above 0
+  the site may lie at the edge of the picture.
+* Cloud is not judged yet, and a square is not a search for methane.
+* Each download is tried again up to three times when the network drops.
+
 ## The site list
 
 A CSV file with one line for each site. Save it as CSV UTF-8.
@@ -123,6 +142,8 @@ with its line number and stops.
 | `src/fluxara_check/emit.py` | Asks NASA for plumes near a site and reads the answers |
 | `src/fluxara_check/emit_scenes.py` | Finds the times EMIT looked at a site and joins plumes to them |
 | `src/fluxara_check/sentinel2.py` | Asks the Copernicus catalogue for the Sentinel 2 images of a site |
+| `src/fluxara_check/cdse.py` | Logs in to the Copernicus Data Space and downloads files |
+| `src/fluxara_check/squares.py` | Cuts the square around a site from a band and reads a tile's metadata |
 | `src/fluxara_check/geometry.py` | Search box around a site, distance from a site to an outline |
 | `src/fluxara_check/tables.py` | Writes sorted tables and their hashes |
 | `src/fluxara_check/runs.py` | Run folders and run records |
@@ -151,8 +172,8 @@ Parts of the code are written with Claude, then read, run and changed by the own
 
 ## Next steps
 
-1. The pixels of each Sentinel 2 image around the site: is the site inside the picture, is
-   it free of cloud, and at what time was it seen. This needs a free Copernicus account.
+1. Usable or not for each square: is the site inside the picture and free of cloud. Uses the
+   cloud classes of Level-2A and a picture of each square to check by eye.
 2. A one page report for one site, with its run record.
 3. Our own MBMP on one image, then the smallest leak each image could have shown, checked
    against the Stanford controlled releases.
@@ -165,3 +186,7 @@ more.
 Open points from the Sentinel 2 step: which of several images of one pass to read is
 decided with the pixels, and the saved answers of the catalogue are large, about 30 kB for
 each image.
+
+Open points from the fetch step: reading only the square straight from the service failed
+twice, so each image costs a download of about 37 MB. The square around the third demo site
+holds values up to 18718 in band 12, far above sand, and the reason is not known yet.

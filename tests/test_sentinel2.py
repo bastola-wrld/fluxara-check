@@ -227,6 +227,12 @@ def test_a_real_entry_is_read_as_the_catalogue_gives_it():
     image = sentinel2.parse_image(page(1)["features"][0])
     rings = image.pop("rings")
     assert [len(ring) for ring in rings] == [9]
+    files = image.pop("files")
+    product = "https://download.dataspace.copernicus.eu/odata/v1/Products(c9bef7fc-f3a0-4a33-ac65-4da0783ffb8a)/"
+    assert all(address.startswith(product) for address in files.values())
+    assert files["B11"].endswith("_B11.jp2)/$value")
+    assert files["B12"].endswith("_B12.jp2)/$value")
+    assert files["metadata"].endswith("Nodes(MTD_TL.xml)/$value")
     assert image == {
         "sensed_at": datetime(2026, 12, 23, 10, 14, 31, 25000, tzinfo=UTC),
         "platform": "sentinel-2c",

@@ -5,6 +5,7 @@ description = "What open satellites saw at a site, and what they could not have 
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "rasterio>=1.5.2",
     "requests>=2.34.2",
 ]
 

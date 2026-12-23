@@ -1,11 +1,15 @@
 """The command line: fluxara-check."""
 import argparse
 import sys
+import time
 from datetime import UTC, datetime
+from xml.etree import ElementTree
 
+import rasterio
 import requests
 
 from fluxara_check import __version__
+from fluxara_check.cdse import Copernicus, FetchError, LoginError, read_env
 from fluxara_check.coverage import check_emit_record, check_emit_scenes, check_s2_images
 from fluxara_check.emit import (
     NASA_SEARCH_URL,
@@ -32,6 +36,7 @@ from fluxara_check.sentinel2 import (
     find_images,
 )
 from fluxara_check.sites import SiteListError, read_sites
+from fluxara_check.squares import HALF_PIXELS, cut_square, read_tile_metadata
 from fluxara_check.tables import file_sha256, write_table
 
 RECORD_NOTE = (
@@ -108,6 +113,36 @@ IMAGE_COLUMNS = [
     "processing_version",
     "processed_at",
 ]
+
+
+FETCH_NOTE = (
+    "Read this with care.\n"
+    "A square is 4 km by 4 km of bands 11 and 12 around the site, cut from a Sentinel 2 image\n"
+    "(Level-1C). The whole bands were downloaded and then thrown away. Only the squares are kept.\n"
+    "seen_at is the moment the satellite saw the tile, from the tile's own metadata.\n"
+    "Pixels with the value 0 hold no data: the site may lie at the edge of the picture.\n"
+    "Whether cloud covers the site is not judged yet. A square is not a search for methane."
+)
+SQUARE_COLUMNS = [
+    "site_id",
+    "sensed_at",
+    "seen_at",
+    "platform",
+    "tile",
+    "product_id",
+    "cloudy_pixels_pct",
+    "degraded_data_pct",
+    "site_row",
+    "site_col",
+    "b11_file",
+    "b11_sha256",
+    "b11_zero_pixels",
+    "b12_file",
+    "b12_sha256",
+    "b12_zero_pixels",
+    "problem",
+]
+CAN_FAIL = (FetchError, requests.RequestException, rasterio.errors.RasterioError, ElementTree.ParseError, ValueError)
 
 
 def utc_now():
@@ -425,6 +460,129 @@ def run_s2(path, out_dir, http, out, clock=utc_now):
     print(S2_NOTE, file=out)
 
 
+def choose(images, newest, limit):
+    """The images to fetch, newest first: every image of the newest pass, or the newest ones."""
+    ordered = sorted(images, key=lambda image: (image["sensed_at"], image["product_id"]), reverse=True)
+    if newest and ordered:
+        last = (ordered[0]["platform"], ordered[0]["sensed_at"])
+        ordered = [image for image in ordered if (image["platform"], image["sensed_at"]) == last]
+    return ordered[:limit]
+
+
+def fetch_one(copernicus, site, image, square_dir):
+    """Fetch one image's metadata and two bands and cut the squares. Returns one table row."""
+    row = {name: None for name in SQUARE_COLUMNS}
+    row.update({key: image[key] for key in ("sensed_at", "platform", "tile", "product_id")})
+    row["site_id"] = site.site_id
+    files = image["files"]
+    if not all(files.values()):
+        row["problem"] = "the catalogue gives no https address for every file"
+        return row
+    try:
+        facts = read_tile_metadata(copernicus.get(files["metadata"]))
+        row.update({key: facts[key] for key in ("seen_at", "cloudy_pixels_pct", "degraded_data_pct")})
+        for band in ("B11", "B12"):
+            name = f"{image['product_id']}_{band}.tif"
+            square = cut_square(copernicus.get(files[band]), site.latitude, site.longitude, square_dir / name)
+            key = band.lower()
+            row[f"{key}_file"] = f"{square_dir.name}/{name}"
+            row[f"{key}_sha256"] = square["sha256"]
+            row[f"{key}_zero_pixels"] = square["zero_pixels"]
+            row["site_row"], row["site_col"] = square["row"], square["col"]
+    except CAN_FAIL as error:
+        row["problem"] = f"{type(error).__name__}: {error}"[:300]
+    return row
+
+
+def run_fetch(path, newest, limit, out_dir, http, out, clock=utc_now, sleep=time.sleep, env_path=".env"):
+    """
+    For every site, find the newest Sentinel 2 images, download bands 11 and 12 with the
+    login in .env, cut the square around the site and keep only the squares.
+    """
+    sites = read_sites(path)
+    copernicus = Copernicus(http, read_env(env_path), clock, sleep)
+    started = clock()
+    today = started.date()
+    run_dir = start_run(out_dir, started)
+
+    rows = []
+    site_records = []
+    screen = []
+    for number, site in enumerate(sites, start=1):
+        check = check_s2_images(site, today)
+        record = {"number": number, "site_id": site.site_id, "images": as_record(check, site)}
+        screen.append(f"{site.site_id}: {site.start} to {site.end}, {count_text(site.days, 'day')}")
+        if not check.days_in_record:
+            screen.append(f"  Sentinel 2 has no image: {check.reason}")
+            site_records.append(record)
+            continue
+        images, counts = find_images(http, site, today, run_dir / "raw" / f"site_{number:04d}" / "s2_images")
+        chosen = choose(images, newest, limit)
+        square_dir = run_dir / "squares" / f"site_{number:04d}"
+        site_rows = [fetch_one(copernicus, site, image, square_dir) for image in chosen]
+        rows += site_rows
+        failed = [row for row in site_rows if row["problem"]]
+        record.update({"image_search": counts, "chosen": len(chosen), "failed": len(failed)})
+        site_records.append(record)
+
+        if not chosen:
+            screen.append("  Sentinel 2: the catalogue holds no image of the site")
+            continue
+        done = [row for row in site_rows if not row["problem"]]
+        screen.append(
+            f"  Squares cut from {len(done)} of {count_text(len(images), 'image')} in the catalogue:"
+            f" {days_text(row['sensed_at'] for row in done) or 'none'}"
+        )
+        gaps = [(row["seen_at"] - row["sensed_at"]).total_seconds() / 60 for row in done if row["seen_at"]]
+        if gaps:
+            screen.append(f"  Seen {min(gaps):.1f} to {max(gaps):.1f} minutes after the recording started")
+        if failed:
+            screen.append(f"  Note: {count_text(len(failed), 'image')} could not be fetched: {failed[0]['problem']}")
+
+    table = run_dir / "s2_squares.csv"
+    table_hash = write_table(rows, SQUARE_COLUMNS, table, sort_by=["site_id", "sensed_at", "tile", "product_id"])
+    record_path = write_run_record(run_dir, {
+        "tool": "fluxara-check",
+        "command": "fetch",
+        "code": code_version(),
+        "started_at": started.isoformat(),
+        "finished_at": clock().isoformat(),
+        "site_list": {"path": str(path), "sha256": file_sha256(path), "sites": len(sites)},
+        "fetch": {
+            "catalogue_url": CATALOGUE_URL,
+            "collection": COLLECTION,
+            "newest_pass_only": newest,
+            "most_images_per_site": limit,
+            "square_pixels": 2 * HALF_PIXELS,
+            "logins": copernicus.logins,
+            "retries": copernicus.retries,
+        },
+        "sites": site_records,
+        "tables": {"squares": {"file": table.name, "sha256": table_hash, "rows": len(rows)}},
+    })
+
+    for line in screen:
+        print(line, file=out)
+    print(file=out)
+    results = [
+        ("Squares:", run_dir / "squares"),
+        ("Table:", table),
+        ("", f"sha256 {table_hash}"),
+        ("Run record:", record_path),
+    ]
+    for label, value in results:
+        print(f"{label:<11} {value}", file=out)
+    print(file=out)
+    print(FETCH_NOTE, file=out)
+
+
+def positive(text):
+    """A whole number from 1 to 100."""
+    if not text.isdigit() or not 1 <= int(text) <= 100:
+        raise argparse.ArgumentTypeError("must be a whole number from 1 to 100")
+    return int(text)
+
+
 def radius(text):
     """The search radius in kilometres, from 0.1 to 50."""
     try:
@@ -436,7 +594,7 @@ def radius(text):
     return number
 
 
-def main(argv=None, http=None, clock=utc_now):
+def main(argv=None, http=None, clock=utc_now, sleep=time.sleep, env_path=".env"):
     """
     Run the command line. Returns 0 when all went well, 2 when the input is wrong and 1
     when NASA or the Copernicus catalogue could not be reached.
@@ -468,6 +626,16 @@ def main(argv=None, http=None, clock=utc_now):
     )
     s2.add_argument("path", help="the site list, a CSV file")
     s2.add_argument("--out", default="data", help="folder for the results (default data)")
+
+    fetch = commands.add_parser(
+        "fetch", help="download the newest Sentinel 2 images of each site and keep the square around it"
+    )
+    fetch.add_argument("path", help="the site list, a CSV file")
+    fetch.add_argument("--newest", action="store_true", help="only the images of the newest pass")
+    fetch.add_argument(
+        "--limit", type=positive, default=5, help="at most this many images per site, newest first (default 5)"
+    )
+    fetch.add_argument("--out", default="data", help="folder for the results (default data)")
     args = parser.parse_args(argv)
 
     try:
@@ -477,8 +645,10 @@ def main(argv=None, http=None, clock=utc_now):
             session = http if http is not None else requests.Session()
             if args.command == "emit":
                 run_emit(args.path, args.radius_km, args.out, session, sys.stdout, clock)
-            else:
+            elif args.command == "s2":
                 run_s2(args.path, args.out, session, sys.stdout, clock)
+            else:
+                run_fetch(args.path, args.newest, args.limit, args.out, session, sys.stdout, clock, sleep, env_path)
     except FileNotFoundError as error:
         print(f"No such file: {error.filename}", file=sys.stderr)
         return 2
@@ -490,8 +660,12 @@ def main(argv=None, http=None, clock=utc_now):
         for problem in error.problems:
             print(f"  {problem}", file=sys.stderr)
         return 2
+    except LoginError as error:
+        print(f"Cannot log in: {error}.", file=sys.stderr)
+        print("Put your Copernicus email and password in .env as CDSE_USERNAME and CDSE_PASSWORD.", file=sys.stderr)
+        return 1
     except (requests.RequestException, CatalogueError) as error:
-        service = "The Copernicus catalogue" if args.command == "s2" else "NASA's search service"
+        service = "NASA's search service" if args.command == "emit" else "The Copernicus catalogue"
         print(f"{service} did not answer as expected: {error}", file=sys.stderr)
         print("Try again later. Pages already received are kept in the run folder.", file=sys.stderr)
         return 1

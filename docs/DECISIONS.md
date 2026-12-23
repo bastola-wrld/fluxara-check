@@ -3,7 +3,7 @@
 One line for each choice. A decision is changed by adding a new line, never by editing an
 old one.
 
-D-001 to D-023 were proposed by Claude on 23 December 2026. Committing this file means the
+D-001 to D-028 were proposed by Claude on 23 December 2026. Committing this file means the
 owner accepts them. Strike any he does not accept before the first commit.
 
 | No | Date | Decision | Why |
@@ -31,3 +31,8 @@ owner accepts them. Strike any he does not accept before the first commit.
 | D-021 | 2026-12-23 | The cloud cover of a tile is listed as the catalogue reports it and is not used to decide anything | It is for a tile of about 110 km by 110 km. In the pass of 2025-09-28 it was 35.67 for one tile and 80.62 for the other tile of the same site |
 | D-022 | 2026-12-23 | The search asks from the first day up to the midnight after the last day, or after the day of the run when that is earlier, and the code keeps only the days asked about | Times in the catalogue have fractions of a second, so asking up to 23:59:59 could miss an image |
 | D-023 | 2026-12-23 | edge_km, how far inside the outline the site lies, is given to 0.1 km | Compared with distances on the WGS84 ellipsoid for forty places in four real outlines, the flat map used here was never more than 0.09 km off, and inside or outside agreed every time |
+| D-024 | 2026-12-23 | fetch downloads whole bands 11 and 12, cuts a square of 200 by 200 pixels (4 km) around the site, keeps the square as a GeoTIFF and throws the band away | Reading only the square from the service failed twice on 23 December 2026. A whole band took 8.5 s for 18.6 MB. Keeping squares only saves about 9 GB on disk for the five demo sites |
+| D-025 | 2026-12-23 | Downloads are tried again up to three times, after 2, 5 and 10 seconds, when the network fails or the service answers 429 or 5xx. This replaces the no retries rule of D-007 for downloads | On 23 December 2026 the download host could not be found for a moment and was back a minute later |
+| D-026 | 2026-12-23 | The login comes from CDSE_USERNAME and CDSE_PASSWORD in .env. The token is kept in memory only, renewed two minutes before it runs out, and sent only to https addresses of dataspace.copernicus.eu | A token lasted 30 minutes on 23 December 2026. Redirects are followed by our own code so that the token never reaches another host |
+| D-027 | 2026-12-23 | The time a site was seen is the SENSING_TIME in the tile's own metadata | For the image of 2026-12-21 over the third demo site it was 8.4 minutes after the time the catalogue gives |
+| D-028 | 2026-12-23 | fetch takes at most 5 images per site by default, newest first. --newest takes only the images of the newest pass | Each image costs a download of about 37 MB, so a first run stays small |
