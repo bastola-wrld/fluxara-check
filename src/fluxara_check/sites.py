@@ -34,6 +34,19 @@ class Site:
         return (self.end - self.start).days + 1
 
 
+def is_plain_name(text):
+    """
+    True for a short name made of letters, digits, spaces, dots, dashes and underscores
+    that starts with a letter or a digit. Site ids are printed in tables that people open
+    in spreadsheets, and a plain name can never be read there as a formula.
+    """
+    return (
+        0 < len(text) <= 64
+        and text[0].isalnum()
+        and all(letter.isalnum() or letter in " ._-" for letter in text)
+    )
+
+
 def to_coordinate(text, limit):
     """'32.5' -> 32.5. None when the text is not a plain number from -limit to +limit."""
     if not NUMBER_PATTERN.fullmatch(text):
@@ -61,6 +74,11 @@ def check_row(values, line, line_of_id):
     site_id = values["site_id"]
     if not site_id:
         problems.append("site_id is empty")
+    elif not is_plain_name(site_id):
+        problems.append(
+            f"site_id {site_id!r} must start with a letter or digit, use only letters, "
+            "digits, spaces and . _ - and have at most 64 characters"
+        )
     elif site_id in line_of_id:
         problems.append(f"site_id {site_id!r} is already used on line {line_of_id[site_id]}")
     else:

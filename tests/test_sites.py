@@ -100,6 +100,22 @@ def test_limits_of_the_globe_are_allowed(tmp_path):
     assert [(site.latitude, site.longitude) for site in sites] == [(90.0, 180.0), (-90.0, -180.0)]
 
 
+@pytest.mark.parametrize("site_id", ["plant-07", "Plant 7", "Usine Nord 2", "a.b_c-d", "7", "井戸1"])
+def test_plain_site_ids_are_accepted(tmp_path, site_id):
+    sites = read_sites(save(tmp_path, HEADER + f"{site_id},32.0,-102.0,2026-07-01,2026-09-30\n"))
+    assert sites[0].site_id == site_id
+
+
+@pytest.mark.parametrize("site_id", [
+    "=SUM(A1)", "+cmd", "-x", "@home", ".hidden", "a/b", "a\\b", "a;b", "a=b", '"a,b"', "x" * 65,
+])
+def test_site_ids_that_a_spreadsheet_or_a_folder_could_misread_are_refused(tmp_path, site_id):
+    problems = problems_in(tmp_path, HEADER + f"{site_id},32.0,-102.0,2026-07-01,2026-09-30\n")
+    assert len(problems) == 1
+    assert problems[0].startswith("Line 2: site_id ")
+    assert "must start with a letter or digit" in problems[0]
+
+
 def test_start_after_end_is_refused(tmp_path):
     problems = problems_in(tmp_path, HEADER + "a,32.0,-102.0,2026-09-30,2026-07-01\n")
     assert problems == ["Line 2: start 2026-09-30 is after end 2026-07-01"]
