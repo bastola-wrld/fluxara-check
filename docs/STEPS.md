@@ -1,0 +1,93 @@
+# Steps
+
+One section for each step of the build: the branch, what it adds, the files it changes, the
+decisions it makes, how it was tested and what the first real run showed. Steps 1 to 3 were
+committed straight to main. From step 4 on every step has its own branch and pull request.
+
+## Step 1: the site list
+
+* Commit: `f2a1a64` on main, "Start fluxara-check: site list and first EMIT record check"
+* Command: `fluxara-check sites`
+* Adds: reading and checking a site list, with every mistake named by its line, and the days
+  on which NASA's EMIT plume list could hold an observation at all.
+* Files: `sites.py`, `coverage.py`, `cli.py`, `examples/sites.csv`, the README, the licence
+  register and the decisions list.
+* Decisions: D-001 to D-007, D-010.
+
+## Step 2: EMIT plumes near each site
+
+* Commits: `efc0c1e` on main, "Site list, EMIT record check and EMIT plume search", and
+  `ba7e798`, "List the secrets that later steps need" (`.env.example`)
+* Command: `fluxara-check emit`
+* Adds: the plumes in NASA's EMIT plume list within 5 km of each site, NASA's raw answers kept
+  in a run folder, a sorted table with its hash and a run record.
+* Files: `emit.py`, `geometry.py`, `tables.py`, `runs.py`, `cli.py`.
+* Decisions: D-008, D-009.
+* Real run, 23 December 2026: one plume near the first demo site on 2025-09-22.
+
+## Step 3: the days EMIT looked at each site
+
+* Commit: `cdfa6a5` on main, "The days on which EMIT looked at each site"
+* Adds: every scene EMIT took over a site, from versions 002 and 003 of NASA's enhancement
+  product, with each plume joined to the look it came from. Looks that only version 002 knows
+  are kept and marked.
+* Files: `emit_scenes.py`, `coverage.py`, `cli.py`.
+* Decisions: D-011 to D-016.
+* Tests: 173.
+* Real run: EMIT looked at the first demo site on 2025-09-22 and at the second on 2026-08-25
+  and 2026-08-29.
+
+## Step 4: Sentinel 2 images over each site
+
+* Branch: `step-4-sentinel-2`, commit `d563f4c`, "The Sentinel 2 images the catalogue holds
+  of each site"
+* Command: `fluxara-check s2`
+* Adds: every Sentinel 2 image (Level-1C) the Copernicus catalogue holds of each site, asked
+  without a login. Every outline is checked against the site. Overlapping tiles and tiles
+  that come twice in one pass are all kept and counted.
+* Files: `sentinel2.py`, `coverage.py`, `cli.py`, two real catalogue pages as test data.
+* Decisions: D-017 to D-023.
+* Tests: 233.
+* Real run: 28, 60, 92, 38 and 18 images for the five demo sites. For the fifth site half of
+  the images the catalogue sent do not hold the site.
+
+## Step 5: login and the square around each site
+
+* Branch: `step-5-fetch`, commit `337b745`, "Download the newest images and keep the square
+  around each site"
+* Command: `fluxara-check fetch`, with `--newest` and `--limit`
+* Adds: login with the Copernicus account in `.env`, download of bands 11 and 12 and the
+  tile's metadata, a square of 4 km around the site kept as a GeoTIFF, the moment the
+  satellite saw the tile, and retries when the network drops. The token never leaves the
+  Copernicus domain and is never written to a file.
+* Files: `cdse.py`, `squares.py`, `sentinel2.py`, `cli.py`, `.env.example`, and rasterio in
+  `pyproject.toml` and `uv.lock`.
+* Decisions: D-024 to D-028.
+* Tests: 265.
+* Real run: 11 images, none failed. The site was seen 5.8 to 31.5 minutes after the start of
+  the recording that the catalogue gives.
+
+## Step 6: usable or not
+
+* Branch: `step-6-judge`, commit `57dc197`, "Judge each square and pass: usable, cloud,
+  water or no data"
+* Adds: for each square its own Level-2A image, matched by recording, tile and strip start,
+  and a verdict from the scene classes in the middle 1 km: usable, cloud, water or no data.
+  A pass takes the worst verdict of its squares that have data.
+* Files: `judge.py`, `sentinel2.py`, `cli.py`, a real Level-2A catalogue page as test data.
+* Decisions: D-029 to D-033.
+* Tests: 299.
+* Probe, 23 December 2026: the first two demo sites clear, the third and fourth under cloud,
+  the fifth open sea. The tile's cloud cover said 20 to 81 percent where the middle 1 km of
+  the square had none, and two tiles of one pass in Algeria said 42 and 93 percent cloud over
+  the same place.
+
+## How a step is done
+
+1. A probe on the owner's Mac asks the real service, and its answers are kept.
+2. The code is written against those answers and tested offline, including deliberate breaks
+   of the code that the tests must catch.
+3. The owner pastes the blocks on a new branch, runs the hash check and the tests, runs the
+   command for real and commits.
+4. A pull request with the text of the step is opened and merged when the checks are green.
+5. The step gets its section in this file.
