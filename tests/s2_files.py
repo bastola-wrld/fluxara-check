@@ -27,3 +27,13 @@ def band_file(path, size=300, west=WEST, north=NORTH):
     ) as band:
         band.write(values, 1)
     return path.read_bytes()
+
+
+def scl_file(path, values, west=WEST, north=NORTH):
+    """Write a lossless scene class file (8 bit, like the real SCL_20m) and return its bytes."""
+    with rasterio.open(
+        path, "w", driver="JP2OpenJPEG", width=values.shape[1], height=values.shape[0], count=1, dtype="uint8",
+        crs=CRS, transform=from_origin(west, north, 20, 20), QUALITY="100", REVERSIBLE="YES",
+    ) as band:
+        band.write(values.astype("uint8"), 1)
+    return path.read_bytes()
