@@ -157,6 +157,27 @@ committed straight to main. From step 4 on every step has its own branch and pul
   time (D-053). The report also said "1 pixels"; it now says "1 pixel".
 * Still to do: check the limits on releases they were not set on.
 
+## Step 10: checked at a second site
+
+* Branch: `step-10-holdout`
+* Test site: the Stanford controlled releases of 10 October to 30 November 2022 near Casa
+  Grande, Arizona, stack at 32.8218205, -111.7857730 (Chen et al. 2024,
+  doi:10.5194/amt-17-765-2024). Every release there was about 1.5 t/h or less, so none is
+  expected to show, and any dark patch near the site is a false one.
+* First real check, 23 December 2026, with the limits of step 9: 29 passes, 24 usable, 22
+  compared. 3 had a dark patch near the site: 4 October (117 pixels, mostly beyond 500 m, the
+  edge of a band that crosses the whole square), 9 October (49 pixels, 300 m east) and 3
+  November (99 pixels along the edge of a cloud shadow). The first two lay before any release.
+* Under all three, band 11 moved by 1.16 to 1.44 times its noise. Under the release of 7.36 t/h
+  of 19 October 2021 at Ehrenberg it moved by 0.35 times. A patch now counts only where band
+  11 under it moved by no more than its noise (D-054), and pixels within 100 m of cloud or
+  shadow are left out (D-055). In a probe of both sites together this left the release of
+  7.36 t/h and no false patch.
+* What it costs: Casa Grande was meant as a site the limits were not set on. Now it set them
+  too, so the limits still need a third site.
+* Found on the way: the text at the end of fetch still said a square is compared with the
+  newest earlier pass, not the middle of up to three. Fixed.
+
 ## How a step is done
 
 1. A probe on the owner's Mac asks the real service, and its answers are kept.

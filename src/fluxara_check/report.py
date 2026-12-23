@@ -98,6 +98,8 @@ def fetch_problem(run_dir, record, site_id, site):
         return "made by code older than the finished step 7"
     if "median_of" not in settings:
         return "made by code older than step 9, whose limits missed a known release of 7.36 t/h"
+    if "b11_patch_noises" not in settings:
+        return "made by code older than step 10, whose limits counted false patches at a second test site"
     problem = code_problem(record) or table_problem(run_dir, tables)
     if problem:
         return problem
@@ -238,6 +240,11 @@ def fetch_part(run_dir, record, site_id):
         else:
             text += f" ({row['compare_problem']})"
         lines.append(text)
+        if row["moved_patch_pixels"] and int(row["moved_patch_pixels"]):
+            lines.append(
+                f"  * A dark patch of {count_text(int(row['moved_patch_pixels']), 'pixel')} near the site where band 11"
+                " changed too, as ground and shadow make it and methane does not. Not counted."
+            )
         earlier = row["reference_days"].replace(";", ", ") if row["reference_days"] else ""
         for number, day in ((row["hot_pixels_target"], row["sensed_at"][:10]), (row["hot_pixels_reference"], earlier)):
             if number and int(number):
@@ -249,6 +256,7 @@ def fetch_part(run_dir, record, site_id):
     lines.append("A dark patch is band 12 darker than band 11 predicts and darker than on the earlier passes of")
     lines.append("the same orbit, where band 11 stayed the same. Methane does this, and so can other things.")
     lines.append("With several earlier passes, the middle value of their changes is used, pixel by pixel.")
+    lines.append("Cloud, shadow and 100 m around them are left out.")
     return lines, squares
 
 
@@ -283,8 +291,11 @@ def build_report(site_id, emit, fetch, made_at, code, skipped):
         "* Small releases. On the controlled releases of Stanford University in October and",
         "  November 2021 near Ehrenberg, Arizona (Sherwin et al. 2023, doi:10.1038/s41598-023-30761-2),",
         "  this comparison found the release of 7.36 t/h and none of the releases of 5.09, 3.52, 1.67",
-        "  and 1.38 t/h. A plume smaller than 7 t/h can be missed. The limits were set on that test",
-        "  and are not yet checked on releases they were not set on.",
+        "  and 1.38 t/h. A plume smaller than 7 t/h can be missed.",
+        "* How often it is wrong at other sites. At that site and at the Stanford site of 2022 near",
+        "  Casa Grande, Arizona (Chen et al. 2024, doi:10.5194/amt-17-765-2024), no pass without a",
+        "  release that could be seen gave a dark patch. Both sites were used to set the limits, so",
+        "  this says nothing yet about a site they were not set on.",
     ]
     days = [row["sensed_at"] for row in squares] + [day for row in squares for day in (row["reference_days"] or "").split(";")]
     years = sorted({day[:4] for day in days if day})

@@ -114,6 +114,8 @@ def test_the_same_flame_would_have_looked_like_a_strong_patch_without_the_hot_sp
     reference["b12"][97:103, 97:103] *= 2.6
     monkeypatch.setattr(mbmp, "HOT_FACTOR", 1000.0)
     monkeypatch.setattr(mbmp, "B11_SIGMAS", 1000.0)
+    assert mbmp.compare(ground(1), reference, SITE, SITE)["moved_patch_pixels"] >= 30  # band 11 moved under it too
+    monkeypatch.setattr(mbmp, "B11_PATCH_NOISES", 1000.0)
     facts = mbmp.compare(ground(1), reference, SITE, SITE)
     assert facts["comparison"] == "dark patch near the site"
     assert facts["patch_lowest"] < -0.4
@@ -139,15 +141,23 @@ def test_cloud_over_a_patch_hides_it():
     target["scl"][90:110, 90:110] = 9
     facts = mbmp.compare(target, ground(2), SITE, SITE)
     assert facts["comparison"] == "no dark patch near the site"
-    assert facts["kept_pct"] == 99.0
+    assert facts["kept_pct"] == 97.8  # the cloud of 20 by 20 pixels and 5 pixels around it: 30 by 30
 
 
-@pytest.mark.parametrize("scene_class", [0, 1, 3, 6, 8, 9, 10, 11])
+@pytest.mark.parametrize("scene_class", [0, 1, 6, 11])
 def test_every_class_that_is_not_ground_is_left_out(scene_class):
     reference = ground(2)
     reference["scl"][:, :10] = scene_class
     facts = mbmp.compare(ground(1), reference, SITE, SITE)
     assert facts["kept_pct"] == 95.0
+
+
+@pytest.mark.parametrize("scene_class", [3, 8, 9, 10])
+def test_cloud_and_shadow_are_left_out_with_100_m_around_them(scene_class):
+    reference = ground(2)
+    reference["scl"][:, :10] = scene_class
+    facts = mbmp.compare(ground(1), reference, SITE, SITE)
+    assert facts["kept_pct"] == 92.5  # 10 columns of cloud and 5 more
 
 
 def test_pixels_without_data_are_left_out():
@@ -158,7 +168,7 @@ def test_pixels_without_data_are_left_out():
 
 def test_too_little_clear_ground_is_not_compared():
     reference = ground(2)
-    reference["scl"][:101, :] = 8
+    reference["scl"][:101, :] = 6
     facts = mbmp.compare(ground(1), reference, SITE, SITE)
     assert facts["comparison"] == "not compared"
     assert facts["compare_problem"] == "only 49.5 percent of the square is clear ground in both passes"
@@ -168,7 +178,7 @@ def test_too_little_clear_ground_is_not_compared():
 
 def test_exactly_half_clear_ground_is_compared():
     reference = ground(2)
-    reference["scl"][:100, :] = 8
+    reference["scl"][:100, :] = 6
     assert mbmp.compare(ground(1), reference, SITE, SITE)["comparison"] == "no dark patch near the site"
 
 
@@ -272,3 +282,37 @@ def test_no_earlier_pass_or_earlier_passes_of_another_size_are_refused():
     small = {key: value[:100, :100] for key, value in ground(3).items()}
     with pytest.raises(ValueError, match="differ in size"):
         mbmp.compare(ground(1), [ground(2), small], SITE, SITE)
+
+
+def test_a_dark_patch_where_band_11_moved_too_does_not_count():
+    # The real case of 9 Oct 2022 at Casa Grande: band 11 under the patch moved by 1.43 times its noise.
+    target = with_patch(ground(1), 98, 98)
+    target["b11"][98:106, 98:106] *= 1.03  # 3 percent, about 1.4 times the noise of band 11 here
+    target["b12"][98:106, 98:106] *= 1.03
+    facts = mbmp.compare(target, ground(2), SITE, SITE)
+    assert facts["comparison"] == "no dark patch near the site"
+    assert facts["moved_patch_pixels"] >= 30
+    assert facts["patch_b11_change"] is None
+
+
+def test_a_dark_patch_where_band_11_stayed_counts_and_says_how_little_it_moved():
+    # The release of 7.36 t/h of 19 Oct 2021: band 11 under it moved by 0.35 times its noise.
+    target = with_patch(ground(1), 98, 98)
+    target["b11"][98:106, 98:106] *= 1.007
+    target["b12"][98:106, 98:106] *= 1.007
+    facts = mbmp.compare(target, ground(2), SITE, SITE)
+    assert facts["comparison"] == "dark patch near the site"
+    assert 0 < facts["patch_b11_change"] < facts["b11_noise"]
+    assert facts["moved_patch_pixels"] == 0
+
+
+def test_a_patch_along_the_edge_of_a_shadow_on_an_earlier_pass_is_left_out():
+    # The real case of 3 Nov 2022 at Casa Grande: a patch along the edge of a cloud shadow.
+    target = with_patch(ground(1), 98, 98)
+    shadow = ground(3)
+    shadow["scl"][98:106, 106:130] = 3  # right next to the patch: the gap leaves 24 of its 64 pixels
+    facts = mbmp.compare(target, [ground(2), shadow, ground(4)], SITE, SITE)
+    assert facts["comparison"] == "no dark patch near the site"
+    further = ground(3)
+    further["scl"][98:106, 111:130] = 3  # 6 pixels to the east: the gap of 5 does not reach the patch
+    assert mbmp.compare(target, [ground(2), further, ground(4)], SITE, SITE)["comparison"] == "dark patch near the site"
