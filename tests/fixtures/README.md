@@ -17,6 +17,10 @@ Copernicus entries are Copernicus Sentinel data 2026.
   passes of 23 and 21 December 2026, each as tiles 32SKA and 31SGR. Page 1 names page 2
   as its next page, and page 2 names a third.
 
+* `s2_tile_metadata_short.xml`: made for the tests from the real metadata file of tile
+  32SKA of 2026-12-21, which the owner fetched with his login on 23 December 2026. The values
+  are the real ones that the probe printed. The layout around them is shortened.
+
 Seen in other answers of the same day, which are too large to keep here: for the pass of
 2025-09-13T17:37:21Z over the first demo site the catalogue holds two Sentinel 2A images
 each of tiles 13SGR and 14SKA, and for the fifth demo site it sent 18 images of tile 31VCD

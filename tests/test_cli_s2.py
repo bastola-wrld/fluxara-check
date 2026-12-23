@@ -289,8 +289,8 @@ def test_s2_refuses_a_list_with_problems_and_asks_nobody(tmp_path, capsys):
     ]
 
 
-def test_help_names_the_three_commands(capsys):
+def test_help_names_every_command(capsys):
     with pytest.raises(SystemExit) as stopped:
         main(["--help"])
     assert stopped.value.code == 0
-    assert "{sites,emit,s2}" in capsys.readouterr().out
+    assert "{sites,emit,s2,fetch}" in capsys.readouterr().out

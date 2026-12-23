@@ -129,6 +129,16 @@ def depth_inside_km(site, ring):
     return min(origin_to_segment(start, end) for start, end in pieces)
 
 
+def https_address(asset):
+    """The https address of one file of an image, or None. The catalogue lists s3 first."""
+    if not isinstance(asset, dict):
+        return None
+    for address in (((asset.get("alternate") or {}).get("https") or {}).get("href"), asset.get("href")):
+        if isinstance(address, str) and address.startswith("https://"):
+            return address
+    return None
+
+
 def parse_image(feature):
     """
     One image from the catalogue's answer as a simple dict. None when a part is missing
@@ -153,6 +163,8 @@ def parse_image(feature):
         return None
 
     processed = properties.get("processing:datetime")
+    assets = feature.get("assets") or {}
+    files = {"B11": "B11", "B12": "B12", "metadata": "granule_metadata"}
     return {
         "sensed_at": to_utc_time(sensed),
         "platform": platform,
@@ -165,6 +177,7 @@ def parse_image(feature):
         "processing_version": properties.get("processing:version"),
         "processed_at": to_utc_time(processed) if processed else None,
         "rings": rings,
+        "files": {name: https_address(assets.get(key)) for name, key in files.items()},
     }
 
 
