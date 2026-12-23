@@ -18,9 +18,9 @@ def pixel_values(size=300):
     return (rows * size + cols + 1).astype("uint32") % 60000 + 1
 
 
-def band_file(path, size=300, west=WEST, north=NORTH):
-    """Write a lossless JPEG 2000 band file and return its bytes."""
-    values = pixel_values(size).astype("uint16")
+def band_file(path, size=300, west=WEST, north=NORTH, values=None):
+    """Write a lossless JPEG 2000 band file and return its bytes. Made up values unless given."""
+    values = (pixel_values(size) if values is None else values).astype("uint16")
     with rasterio.open(
         path, "w", driver="JP2OpenJPEG", width=size, height=size, count=1, dtype="uint16",
         crs=CRS, transform=from_origin(west, north, 20, 20), QUALITY="100", REVERSIBLE="YES",

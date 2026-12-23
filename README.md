@@ -18,9 +18,11 @@ Early. What works today:
 * The newest images of each site downloaded with your Copernicus login, cut to a square of
   4 km around the site, with the moment the satellite saw it.
 * A verdict for each square and each pass: usable, cloud, water or no data.
+* Each usable square compared with an earlier usable pass of the same tile and orbit: a dark
+  patch near the site or not, and the hot spots near it.
 
-What does not exist yet: any detection of our own, any report. Do not show this to a
-customer.
+What does not exist yet: any check of the comparison against known releases, any report.
+Do not show this to a customer.
 
 ## Run it
 
@@ -122,7 +124,18 @@ What `fetch` says:
 * A pass gets the worst verdict of its squares that have data, because two tiles of one pass
   can disagree about cloud over the same place.
 * The scene classes are ESA's own guess. Look at a square before you trust a verdict near a
-  limit. A usable square is not a search for methane.
+  limit.
+* `comparison` compares a usable square with the newest usable earlier pass of the same tile
+  and orbit in the site's period, named in `reference_product_id`. Cloud, shadow, water and
+  snow are left out in both. A dark patch is 5 or more touching pixels within 1 km of the site
+  where band 12 is more than 3 times the `noise` darker than band 11 predicts and than on the
+  earlier pass, while band 11 stayed the same. `patch_strength` is its mean: -0.1 means band
+  12 lost about a tenth of its light.
+* A dark patch is an observation. Methane makes one and so can other things. A comparison
+  with no dark patch does not mean there was no gas: a small leak is not seen at all.
+* A hot spot is a pixel where band 12 is above band 11 and more than twice as bright as the
+  ground, as a flame can be. Hot spots are left out of the comparison and counted.
+* The comparison picture is `mbmp_file` in `squares`: negative is darker in band 12.
 * Each download is tried again up to three times when the network drops.
 
 ## The site list
@@ -152,6 +165,7 @@ with its line number and stops.
 | `src/fluxara_check/cdse.py` | Logs in to the Copernicus Data Space and downloads files |
 | `src/fluxara_check/squares.py` | Cuts the square around a site from a band and reads a tile's metadata |
 | `src/fluxara_check/judge.py` | Judges a square from its scene classes: usable, cloud, water or no data |
+| `src/fluxara_check/mbmp.py` | Compares a square with an earlier pass: dark patch near the site or not, and hot spots |
 | `src/fluxara_check/geometry.py` | Search box around a site, distance from a site to an outline |
 | `src/fluxara_check/tables.py` | Writes sorted tables and their hashes |
 | `src/fluxara_check/runs.py` | Run folders and run records |
@@ -180,12 +194,10 @@ Parts of the code are written with Claude, then read, run and changed by the own
 
 ## Next steps
 
-1. Our own MBMP on usable squares: compare band 12 with band 11 and with a clear image of
-   the same orbit, and see what stands out at the site.
-2. A one page report for one site, with its run record.
-3. The smallest leak each usable image could have shown, checked against the Stanford
-   controlled releases.
-4. A reviewed report, sent by email.
+1. A one page report for one site, with its run record.
+2. The smallest leak each usable image could have shown, checked against the Stanford
+   controlled releases, and the limits of the comparison checked against them.
+3. A reviewed report, sent by email.
 
 Open points from the EMIT step: a less sure look can only be settled by reading the scene
 file itself, and the 30 km search distance rests on one scene and must be checked against
@@ -197,8 +209,14 @@ each image.
 
 Open points from the fetch step: reading only the square straight from the service failed
 twice, so each image costs a download of about 37 MB. The square around the third demo site
-holds values up to 18718 in band 12, far above sand, and the reason is not known yet.
+holds values up to 18718 in band 12, far above sand. It may be a hot spot of the kind
+found in step 7, but that is not checked yet.
 
 Open points from the judging step: the limits come from 11 squares of 5 sites, and the
 scene classes of two tiles of one pass can disagree. A picture of each square is drawn by a
 probe for now, not by the product.
+
+Open points from the comparison step: the earlier pass is only looked for inside the site's
+period, so the first passes of a period are not compared. The limits come from one site in
+one month and are not yet checked against known releases. A hot spot is left out but its
+warm edge may still change band 11, which then keeps it out of a patch.

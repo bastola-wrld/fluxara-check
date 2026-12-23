@@ -8,7 +8,7 @@ from xml.etree import ElementTree
 import rasterio
 import requests
 
-from fluxara_check import __version__
+from fluxara_check import __version__, mbmp
 from fluxara_check.cdse import Copernicus, FetchError, LoginError, read_env
 from fluxara_check.coverage import check_emit_record, check_emit_scenes, check_s2_images
 from fluxara_check.emit import (
@@ -133,7 +133,12 @@ FETCH_NOTE = (
     "The verdict comes from the Level-2A scene classes in the middle 1 km around the site:\n"
     "usable, cloud, water or no data. A pass gets the worst verdict of its squares. The scene\n"
     "classes are ESA's own guess and two tiles of one pass can disagree, so look at a square\n"
-    "before you trust a verdict near a limit. A usable square is not a search for methane."
+    "before you trust a verdict near a limit.\n"
+    "A usable square is compared with the newest usable earlier pass of the same tile and orbit\n"
+    "in the site's period (MBMP, Varon et al. 2021). A dark patch is band 12 darker than band 11\n"
+    "predicts and darker than on the earlier pass, where band 11 stayed the same. Methane does\n"
+    "that, and so can other things. A hot spot is a pixel brighter in band 12 than in band 11, as\n"
+    "a flame can be. Both are observations near the site. Neither names a source."
 )
 SQUARE_COLUMNS = [
     "site_id",
@@ -162,7 +167,31 @@ SQUARE_COLUMNS = [
     "no_data_pixels",
     "problem",
     "judge_problem",
+    "reference_product_id",
+    "reference_sensed_at",
+    "reference_tries",
+    "reference_b11_file",
+    "reference_b12_file",
+    "reference_scl_file",
+    "comparison",
+    "kept_pct",
+    "noise",
+    "b11_noise",
+    "dark_pixels",
+    "patch_pixels",
+    "patch_strength",
+    "patch_lowest",
+    "patch_distance_m",
+    "hot_pixels_target",
+    "hot_pixels_reference",
+    "hot_nearest_m",
+    "mbmp_file",
+    "compare_problem",
 ]
+JUDGED = ("l2a_product_id", "scl_file", "verdict", "clear_pct", "cloud_pct", "water_pct", "other_pct", "no_data_pixels", "judge_problem")
+# At most this many earlier images of the same tile and orbit are judged when looking for a
+# reference. Judging costs a small scene class file of about 37 kB each.
+MOST_REFERENCE_TRIES = 6
 CAN_FAIL = (FetchError, requests.RequestException, rasterio.errors.RasterioError, ElementTree.ParseError, ValueError)
 
 
@@ -555,6 +584,109 @@ def fetch_one(copernicus, site, image, square_dir):
     return row
 
 
+def earlier_images(images, image):
+    """The earlier images of the same tile and orbit, newest first, at most MOST_REFERENCE_TRIES."""
+    same = [
+        other for other in images
+        if other["tile"] == image["tile"] and other["relative_orbit"] == image["relative_orbit"]
+        and other["sensed_at"] < image["sensed_at"]
+    ]
+    return sorted(same, key=lambda other: (other["sensed_at"], other["product_id"]), reverse=True)[:MOST_REFERENCE_TRIES]
+
+
+def reference_row(http, copernicus, site, image, known, square_dir, raw_dir):
+    """Judge an earlier image and, only when it is usable, fetch its bands. Each image once."""
+    if image["product_id"] in known:
+        return known[image["product_id"]]
+    judged = {name: None for name in SQUARE_COLUMNS}
+    judge_one(http, copernicus, site, image, square_dir, raw_dir, judged)
+    row = judged
+    if judged["verdict"] == "usable":
+        row = fetch_one(copernicus, site, image, square_dir)
+        row.update({key: judged[key] for key in JUDGED})
+    known[image["product_id"]] = row
+    return row
+
+
+def read_square(square_dir, row, prefix=""):
+    """Bands 11 and 12 and the scene classes of a square, from the files a row names."""
+    parts = {}
+    for key in ("b11", "b12", "scl"):
+        with rasterio.open(square_dir.parent / row[f"{prefix}{key}_file"]) as square:
+            parts[key] = square.read(1)
+            profile = square.profile
+    return parts, profile
+
+
+def compare_one(http, copernicus, site, image, row, images, known, square_dir, raw_dir):
+    """Compare a usable square with the newest usable earlier square of the same tile and orbit."""
+    row["comparison"] = "not compared"
+    if row["verdict"] not in ("usable",):
+        row["compare_problem"] = f"the square is {row['verdict']}"
+        return
+    candidates = earlier_images(images, image)
+    if not candidates:
+        row["compare_problem"] = "no earlier image of the same tile and orbit in the period"
+        return
+    reference = None
+    for tries, other in enumerate(candidates, start=1):
+        found = reference_row(http, copernicus, site, other, known, square_dir, raw_dir)
+        if found["verdict"] == "usable" and not found["problem"]:
+            reference = found
+            break
+    row["reference_tries"] = tries
+    if reference is None:
+        row["compare_problem"] = f"none of the {count_text(tries, 'earlier image')} of the same tile and orbit is usable"
+        return
+    row["reference_product_id"] = reference["product_id"]
+    row["reference_sensed_at"] = reference["sensed_at"]
+    for key in ("b11", "b12", "scl"):
+        row[f"reference_{key}_file"] = reference[f"{key}_file"]
+    try:
+        target, profile = read_square(square_dir, row)
+        earlier, _ = read_square(square_dir, row, "reference_")
+        facts = mbmp.compare(target, earlier, HALF_PIXELS, HALF_PIXELS)
+    except (rasterio.errors.RasterioError, ValueError) as error:
+        row["compare_problem"] = f"{type(error).__name__}: {error}"[:300]
+        return
+    picture = facts.pop("picture")
+    row.update(facts)
+    if row["noise"] is not None:
+        name = f"{image['product_id']}_MBMP.tif"
+        profile = {key: profile[key] for key in ("driver", "width", "height", "count", "crs", "transform")}
+        profile.update(dtype="float32", nodata=float("nan"), compress="deflate")
+        with rasterio.open(square_dir / name, "w", **profile) as square:
+            square.write(picture.astype("float32"), 1)
+        row["mbmp_file"] = f"{square_dir.name}/{name}"
+
+
+def compare_lines(rows):
+    """One line for each square that was looked at for a comparison, newest first."""
+    lines = []
+    for row in sorted(rows, key=lambda row: (row["sensed_at"], row["tile"]), reverse=True):
+        if row["comparison"] is None or row["verdict"] not in ("usable",):
+            continue
+        text = f"    {row['sensed_at']:%Y-%m-%d} {row['tile']}"
+        if row["reference_sensed_at"]:
+            text += f" against {row['reference_sensed_at']:%Y-%m-%d}"
+        text += f": {row['comparison']}"
+        if row["comparison"] == "dark patch near the site":
+            text += (
+                f" ({row['patch_pixels']} pixels, {row['patch_distance_m']} m from the site,"
+                f" strength {row['patch_strength']:g}, noise {row['noise']:g})"
+            )
+        elif row["comparison"] == "no dark patch near the site":
+            text += f" (noise {row['noise']:g})"
+        else:
+            text += f" ({row['compare_problem']})"
+        lines.append(text)
+        hot = [(row["hot_pixels_target"] or 0, "this pass"), (row["hot_pixels_reference"] or 0, "the earlier pass")]
+        hot = [f"{count_text(number, 'hot spot pixel')} on {which}" for number, which in hot if number]
+        if hot:
+            lines.append(f"      {' and '.join(hot)}, nearest {row['hot_nearest_m']} m from the site, left out")
+    return lines
+
+
 def run_fetch(path, newest, limit, out_dir, http, out, clock=utc_now, sleep=time.sleep, env_path=".env"):
     """
     For every site, find the newest Sentinel 2 images, download bands 11 and 12 with the
@@ -587,6 +719,9 @@ def run_fetch(path, newest, limit, out_dir, http, out, clock=utc_now, sleep=time
             else:
                 judge_one(http, copernicus, site, image, square_dir, run_dir / "raw" / f"site_{number:04d}" / "l2a", row)
                 row["verdict"] = row["verdict"] or "not judged"
+        known = {image["product_id"]: row for image, row in zip(chosen, site_rows, strict=True)}
+        for image, row in zip(chosen, site_rows, strict=True):
+            compare_one(http, copernicus, site, image, row, images, known, square_dir, run_dir / "raw" / f"site_{number:04d}" / "l2a")
         rows += site_rows
         failed = [row for row in site_rows if row["problem"]]
         record.update({"image_search": counts, "chosen": len(chosen), "failed": len(failed)})
@@ -612,6 +747,10 @@ def run_fetch(path, newest, limit, out_dir, http, out, clock=utc_now, sleep=time
         unjudged = [row for row in site_rows if row["judge_problem"]]
         if unjudged:
             screen.append(f"  Note: {count_text(len(unjudged), 'square')} not judged: {unjudged[0]['judge_problem']}")
+        compared = compare_lines(site_rows)
+        if compared:
+            screen.append("  Compared with an earlier pass of the same tile and orbit:")
+            screen += compared
 
     table = run_dir / "s2_squares.csv"
     table_hash = write_table(rows, SQUARE_COLUMNS, table, sort_by=["site_id", "sensed_at", "tile", "product_id"])
@@ -632,6 +771,18 @@ def run_fetch(path, newest, limit, out_dir, http, out, clock=utc_now, sleep=time
             "judged_pixels": 2 * CENTRE_HALF,
             "cloud_limit": CLOUD_LIMIT,
             "water_limit": WATER_LIMIT,
+            "compared_with": "the newest usable earlier image of the same tile and orbit in the period",
+            "comparison_method": "MBMP after Varon et al. 2021, doi:10.5194/amt-14-2771-2021",
+            "most_reference_tries": MOST_REFERENCE_TRIES,
+            "kept_classes": list(mbmp.KEEP),
+            "hot_ratio": mbmp.HOT_RATIO,
+            "hot_factor": mbmp.HOT_FACTOR,
+            "hot_grow_pixels": mbmp.HOT_GROW,
+            "dark_sigmas": mbmp.DARK_SIGMAS,
+            "b11_sigmas": mbmp.B11_SIGMAS,
+            "smallest_patch_pixels": mbmp.SMALLEST_PATCH,
+            "near_m": mbmp.NEAR_M,
+            "fewest_kept": mbmp.FEWEST_KEPT,
             "logins": copernicus.logins,
             "retries": copernicus.retries,
         },

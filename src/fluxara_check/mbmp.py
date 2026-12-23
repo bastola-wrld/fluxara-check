@@ -1,0 +1,177 @@
+"""
+Is band 12 darker near the site than on an earlier pass, where band 11 has not changed?
+
+Methane absorbs light in band 12 of Sentinel 2 much more than in band 11. The comparison
+follows the multi band multi pass method (MBMP) of Varon et al. 2021, Atmos. Meas. Tech. 14,
+2771-2785, doi:10.5194/amt-14-2771-2021, read on 23 Dec 2026: for each pass, band 12 is fitted
+to band 11 over the square, and the change of band 12 against that fit on an earlier pass of
+the same tile and orbit is taken away. What is left is darker where band 12 lost light.
+
+A dark patch is an observation. Methane makes one, and so can other things. It names no source.
+"""
+import numpy
+
+# Scene classes kept for the comparison (see judge.CLASSES): dark area, vegetation, not
+# vegetated, unclassified. Everything else, cloud, shadow, water, snow and no data, is left
+# out in both passes. On 23 Dec 2026 a square of 1 Sep 2025 over the first demo site had 7.8
+# percent cloud or shadow outside the middle 1 km, and it showed as large dark blobs.
+KEEP = (2, 4, 5, 7)
+
+# A hot spot is a pixel where band 12 is above band 11 and more than twice the middle value of
+# band 12 in the square. On 23 Dec 2026, over the first demo site, the ground had band 12 at
+# 0.77 to 0.79 of band 11 on seven passes. On 21 Sep 2025 one pixel 391 m from the site had
+# band 12 at 9580 and 1.44 times band 11, and its neighbour 13487, where the square's middle
+# value is about 3700. A hot flame does that. Hot spots and HOT_GROW pixels around them are
+# left out and counted.
+HOT_RATIO = 1.0
+HOT_FACTOR = 2.0
+HOT_GROW = 2
+
+# A pixel is dark when it is more than DARK_SIGMAS times the noise below zero, and band 11
+# changed by no more than B11_SIGMAS times its own noise. The noise is the spread of the whole
+# square, measured from the median distance so that changed fields do not inflate it.
+DARK_SIGMAS = 3.0
+B11_SIGMAS = 3.0
+# A patch is dark pixels that touch, also by a corner. It counts near the site when one of its
+# pixels lies within NEAR_M of the site and it has at least SMALLEST_PATCH pixels.
+SMALLEST_PATCH = 5
+NEAR_M = 1000.0
+PIXEL_M = 20.0
+# Fewer pixels than this share of the square kept in both passes: not compared.
+FEWEST_KEPT = 0.5
+
+
+def robust_noise(values):
+    """The spread of values from the median distance to their median, scaled like a standard deviation."""
+    if values.size == 0:
+        return float("nan")
+    return float(1.4826 * numpy.median(numpy.abs(values - numpy.median(values))))
+
+
+def grow(mask, pixels):
+    """A mask grown by this many pixels in every direction, corners included."""
+    grown = mask.copy()
+    rows, cols = mask.shape
+    for step_row in range(-pixels, pixels + 1):
+        for step_col in range(-pixels, pixels + 1):
+            shifted = numpy.zeros_like(mask)
+            shifted[max(step_row, 0):rows + min(step_row, 0), max(step_col, 0):cols + min(step_col, 0)] = mask[
+                max(-step_row, 0):rows + min(-step_row, 0), max(-step_col, 0):cols + min(-step_col, 0)
+            ]
+            grown |= shifted
+    return grown
+
+
+def hot_spots(b11, b12, kept):
+    """Pixels far brighter in band 12 than the ground and brighter than in band 11."""
+    if not kept.any():
+        return numpy.zeros_like(kept)
+    bright = b12 > HOT_FACTOR * numpy.median(b12[kept])
+    return bright & (b12 > HOT_RATIO * b11) & (b11 > 0)
+
+
+def single_pass(b11, b12, used):
+    """
+    Band 12 fitted to band 11 over the used pixels, and the change of band 12 against the fit.
+    Returns the change, nan where not used, and the fitted factor.
+    """
+    c = float((b11[used] * b12[used]).sum() / (b11[used] ** 2).sum())
+    fitted = numpy.where(used, c * b11, 1.0)
+    return numpy.where(used, (b12 - fitted) / fitted, numpy.nan), c
+
+
+def patches(mask):
+    """The groups of True pixels that touch, also by a corner, each as a list of (row, col)."""
+    seen = numpy.zeros_like(mask)
+    found = []
+    rows, cols = mask.shape
+    for start in zip(*numpy.nonzero(mask), strict=True):
+        if seen[start]:
+            continue
+        seen[start] = True
+        group, waiting = [], [start]
+        while waiting:
+            row, col = waiting.pop()
+            group.append((int(row), int(col)))
+            for next_row in range(row - 1, row + 2):
+                for next_col in range(col - 1, col + 2):
+                    if 0 <= next_row < rows and 0 <= next_col < cols and mask[next_row, next_col] and not seen[next_row, next_col]:
+                        seen[next_row, next_col] = True
+                        waiting.append((next_row, next_col))
+        found.append(group)
+    return found
+
+
+def nearest_m(pixels, site_row, site_col):
+    """How far the nearest of these pixels lies from the site pixel, in metres, centre to centre."""
+    return min(((row - site_row) ** 2 + (col - site_col) ** 2) ** 0.5 for row, col in pixels) * PIXEL_M
+
+
+def compare(target, reference, site_row, site_col):
+    """
+    Compare a pass with an earlier pass of the same tile and orbit. Each is a dict with the
+    squares b11, b12 and scl, of the same size and map grid. site_row and site_col give the
+    site's pixel in the square. Returns the facts, and the MBMP picture under "picture".
+    """
+    arrays = [numpy.asarray(part[key], dtype="float64") for part in (target, reference) for key in ("b11", "b12")]
+    t11, t12, r11, r12 = arrays
+    if not all(array.shape == t11.shape for array in (*arrays, target["scl"], reference["scl"])):
+        raise ValueError("the squares of the two passes differ in size")
+    kept_t = numpy.isin(target["scl"], KEEP) & (t11 > 0) & (t12 > 0)
+    kept_r = numpy.isin(reference["scl"], KEEP) & (r11 > 0) & (r12 > 0)
+    hot_t, hot_r = hot_spots(t11, t12, kept_t), hot_spots(r11, r12, kept_r)
+    used = kept_t & kept_r & ~grow(hot_t | hot_r, HOT_GROW)
+
+    facts = {
+        "comparison": "not compared",
+        "kept_pct": round(100 * float(used.mean()), 1),
+        "hot_pixels_target": int(hot_t.sum()),
+        "hot_pixels_reference": int(hot_r.sum()),
+        "hot_nearest_m": None,
+        "noise": None,
+        "b11_noise": None,
+        "dark_pixels": None,
+        "patch_pixels": None,
+        "patch_strength": None,
+        "patch_lowest": None,
+        "patch_distance_m": None,
+        "compare_problem": None,
+        "picture": numpy.full(t11.shape, numpy.nan),
+    }
+    hot = list(zip(*numpy.nonzero(hot_t | hot_r), strict=True))
+    if hot:
+        facts["hot_nearest_m"] = round(nearest_m(hot, site_row, site_col))
+    if used.mean() < FEWEST_KEPT:
+        facts["compare_problem"] = f"only {facts['kept_pct']:g} percent of the square is clear ground in both passes"
+        return facts
+
+    change_t, _ = single_pass(t11, t12, used)
+    change_r, _ = single_pass(r11, r12, used)
+    picture = change_t - change_r
+    noise = robust_noise(picture[used])
+    b11_change = numpy.where(used, t11 / numpy.where(used, r11, 1.0), numpy.nan)
+    b11_change = b11_change / numpy.median(b11_change[used]) - 1
+    b11_noise = robust_noise(b11_change[used])
+    steady = used & (numpy.abs(numpy.nan_to_num(b11_change)) <= B11_SIGMAS * b11_noise)
+    dark = steady & (numpy.nan_to_num(picture) < -DARK_SIGMAS * noise)
+
+    near = [group for group in patches(dark) if len(group) >= SMALLEST_PATCH and nearest_m(group, site_row, site_col) <= NEAR_M]
+    facts.update({
+        "noise": round(noise, 4),
+        "b11_noise": round(b11_noise, 4),
+        "dark_pixels": int(dark.sum()),
+        "picture": picture,
+    })
+    if not near:
+        facts["comparison"] = "no dark patch near the site"
+        return facts
+    biggest = max(near, key=lambda group: (len(group), -nearest_m(group, site_row, site_col)))
+    values = numpy.array([picture[row, col] for row, col in biggest])
+    facts.update({
+        "comparison": "dark patch near the site",
+        "patch_pixels": len(biggest),
+        "patch_strength": round(float(values.mean()), 4),
+        "patch_lowest": round(float(values.min()), 4),
+        "patch_distance_m": round(nearest_m(biggest, site_row, site_col)),
+    })
+    return facts
