@@ -48,11 +48,24 @@ B11_SIGMAS = 3.0
 #   while within 1 km fields made two of 181 and 116 pixels that the old rule counted;
 # * bright patches anywhere in the square reached 3288 pixels in changed fields and would have
 #   hidden the release of 19 Oct against 9 Oct, while within 500 m they had at most 5 pixels.
-# Releases of 5.09, 3.52, 1.67 and 1.38 t/h made no patch of 30 pixels. The limits were set on
-# this one site, so they still have to be checked on releases they were not set on.
+# Releases of 5.09, 3.52, 1.67 and 1.38 t/h made no patch of 30 pixels.
 SMALLEST_PATCH = 30
 NEAR_M = 500.0
 PIXEL_M = 20.0
+# Methane darkens band 12 only, so a dark patch counts only where band 11 under it, as its
+# middle value, moved by no more than B11_PATCH_NOISES times the noise of band 11 (D-054). On
+# 23 Dec 2026, at the Stanford site of 2022 near Casa Grande, Arizona (Chen et al. 2024,
+# doi:10.5194/amt-17-765-2024), where the limits above were not set, 3 of 22 compared passes
+# had a dark patch of 49 to 117 pixels near the site, two of them before any release. Band 11
+# under them moved by 1.16, 1.43 and 1.44 times its noise; under the release of 7.36 t/h of
+# 19 Oct 2021 at Ehrenberg it moved by 0.35 times. Both sites have now set limits.
+B11_PATCH_NOISES = 1.0
+# Scene classes for cloud shadow, medium and high cloud and thin cirrus. Pixels within
+# CLOUD_GAP pixels (100 m) of them on the pass or any earlier pass are left out (D-055). On
+# 3 Nov 2022 at Casa Grande a dark patch of 99 pixels lay along the edge of a cloud shadow, 57
+# percent of it within 100 m of pixels ESA classed as cloud or shadow.
+CLOUDY = (3, 8, 9, 10)
+CLOUD_GAP = 5
 # Fewer pixels than this share of the square kept in both passes: not compared.
 FEWEST_KEPT = 0.5
 
@@ -142,12 +155,14 @@ def compare(target, references, site_row, site_col):
     kept_t = numpy.isin(target["scl"], KEEP) & (t11 > 0) & (t12 > 0)
     kept_r = numpy.ones_like(kept_t)
     hot_r = numpy.zeros_like(kept_t)
+    cloudy = numpy.isin(target["scl"], CLOUDY)
     for part, raw in zip(earlier, references, strict=True):
         kept = numpy.isin(raw["scl"], KEEP) & (part["b11"] > 0) & (part["b12"] > 0)
         hot_r |= hot_spots(part["b11"], part["b12"], kept)
         kept_r &= kept
+        cloudy |= numpy.isin(raw["scl"], CLOUDY)
     hot_t = hot_spots(t11, t12, kept_t)
-    used = kept_t & kept_r & ~grow(hot_t | hot_r, HOT_GROW)
+    used = kept_t & kept_r & ~grow(hot_t | hot_r, HOT_GROW) & ~grow(cloudy, CLOUD_GAP)
 
     facts = {
         "comparison": "not compared",
@@ -164,6 +179,8 @@ def compare(target, references, site_row, site_col):
         "patch_strength": None,
         "patch_lowest": None,
         "patch_distance_m": None,
+        "patch_b11_change": None,
+        "moved_patch_pixels": None,
         "compare_problem": None,
         "picture": numpy.full(t11.shape, numpy.nan),
     }
@@ -187,15 +204,18 @@ def compare(target, references, site_row, site_col):
     bright = steady & (numpy.nan_to_num(picture) > DARK_SIGMAS * noise)
     ground = max((len(group) for group in patches(bright) if nearest_m(group, site_row, site_col) <= NEAR_M), default=0)
 
-    near = [
+    big = [
         group for group in patches(dark)
         if len(group) >= SMALLEST_PATCH and len(group) > ground and nearest_m(group, site_row, site_col) <= NEAR_M
     ]
+    moved = [group for group in big if abs(b11_middle(b11_change, group)) > B11_PATCH_NOISES * b11_noise]
+    near = [group for group in big if group not in moved]
     facts.update({
         "noise": round(noise, 4),
         "b11_noise": round(b11_noise, 4),
         "dark_pixels": int(dark.sum()),
         "bright_patch_pixels": ground,
+        "moved_patch_pixels": max((len(group) for group in moved), default=0),
         "picture": picture,
     })
     if not near:
@@ -209,5 +229,11 @@ def compare(target, references, site_row, site_col):
         "patch_strength": round(float(values.mean()), 4),
         "patch_lowest": round(float(values.min()), 4),
         "patch_distance_m": round(nearest_m(biggest, site_row, site_col)),
+        "patch_b11_change": round(b11_middle(b11_change, biggest), 4),
     })
     return facts
+
+
+def b11_middle(b11_change, group):
+    """The middle value of the change of band 11 under the pixels of a patch."""
+    return float(numpy.median([b11_change[row, col] for row, col in group]))

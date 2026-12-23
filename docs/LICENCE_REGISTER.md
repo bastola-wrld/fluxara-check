@@ -22,6 +22,7 @@ row or a note names as read. This is information, not legal advice.
 | Wind data (NASA GEOS-FP or ECMWF ERA5) | Emission rates | Terms not read yet | Not known. This blocks every emission rate in a paid report | NOT CHECKED |
 | A cloud mask model and its weights | Deciding if an image is usable | No model chosen yet | Not known | NOT CHECKED |
 | Stanford controlled release data (2021, 2022, 2025) | Checking our detection limits | DOI and licence not confirmed yet | Not known | NOT CHECKED |
+| Chen et al. 2024, Atmos. Meas. Tech. 17, 765, doi:10.5194/amt-17-765-2024 | The stack position and dates of the Stanford releases of 2022 near Casa Grande, for the test of step 10 | The article is under Creative Commons Attribution 4.0. Its data statement points to Zenodo, doi:10.5281/zenodo.10149991, and names no licence for the data. Only the article was used | Facts from the article, with credit | Article licence read on the journal page on 23 Dec 2026. Zenodo licence NOT CHECKED |
 | Our own code | Everything else | Written for this product | Yes | The owner's |
 
 Notes, from pages read on 23 December 2026:

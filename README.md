@@ -138,6 +138,10 @@ What `fetch` says:
 * The same rule turned round finds bright patches, which methane cannot make. A dark patch
   only counts when it is bigger than the biggest bright patch within 500 m of the site, given
   in `bright_patch_pixels`: that is what the ground alone made that day.
+* A dark patch only counts where band 11 under it, as its middle value, moved by no more than
+  the noise of band 11. `patch_b11_change` gives that middle value. A patch that fails this
+  is given in `moved_patch_pixels` and not counted: ground and shadow move both bands, methane
+  only band 12. Cloud, shadow and 100 m around them, on any of the passes, are left out.
 * A dark patch is an observation. Methane makes one and so can other things. A comparison
   with no dark patch does not mean there was no gas. On the Stanford controlled releases of
   2021 the comparison found a release of 7.36 t/h and none of 5.09 t/h or less.
@@ -243,8 +247,9 @@ Open points from the comparison step: the earlier pass is only looked for inside
 period, so the first passes of a period are not compared. A patch must have 30 pixels, so
 a small plume is not reported at all.
 
-Open points from step 9: the limits were set on the Stanford releases of 2021 at one site and
-are not yet checked on releases they were not set on.
+Open points from steps 9 and 10: the limits were set on the Stanford releases of 2021 near
+Ehrenberg and of 2022 near Casa Grande, both in Arizona, so neither site can test them any
+more. A site they were not set on, with a known release above about 7 t/h, is still needed.
 
 Open points from the report step: a report covers the passes of one fetch run, so after
 `fetch --newest` it covers one pass. The owner still has to read the Copernicus and NASA

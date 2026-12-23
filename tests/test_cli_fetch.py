@@ -18,6 +18,7 @@ from fluxara_check.cli import (
     SQUARE_COLUMNS,
     against_text,
     choose,
+    compare_lines,
     compare_one,
     earlier_images,
     main,
@@ -237,6 +238,9 @@ def test_fetch_writes_a_run_record_without_any_secret(tmp_path, band, clear):
         "hot_grow_pixels": 5,
         "dark_sigmas": 2.0,
         "b11_sigmas": 3.0,
+        "b11_patch_noises": 1.0,
+        "cloud_classes": [3, 8, 9, 10],
+        "cloud_gap_pixels": 5,
         "smallest_patch_pixels": 30,
         "near_m": 500.0,
         "fewest_kept": 0.5,
@@ -498,9 +502,21 @@ def test_a_pass_is_compared_with_the_middle_of_its_three_newest_usable_earlier_p
     assert row["reference_days"] == "2026-12-21;2026-12-16;2026-12-13"
     assert row["reference_product_id"] == "P2026-12-21"
     assert row["mbmp_file"] == "site_0001/P2026-12-23_MBMP.tif"
+    assert row["moved_patch_pixels"] == 0 and abs(row["patch_b11_change"]) < row["b11_noise"]
 
 
 def test_the_earlier_days_are_named_one_or_as_a_middle_value():
     assert against_text("2026-12-21") == "2026-12-21"
     assert against_text("2026-12-21;2026-12-16") == "the middle of 2026-12-21 and 2026-12-16"
     assert against_text("2026-12-21;2026-12-16;2026-12-13") == "the middle of 2026-12-21, 2026-12-16 and 2026-12-13"
+
+
+def test_a_patch_where_band_11_changed_too_is_named_but_not_counted():
+    row = {name: None for name in SQUARE_COLUMNS}
+    row.update({"sensed_at": datetime(2022, 10, 9, 18, 12, tzinfo=UTC), "tile": "12SVB", "verdict": "usable",
+                "reference_days": "2022-10-04;2022-09-24", "references": 2, "comparison": "no dark patch near the site",
+                "noise": 0.0071, "moved_patch_pixels": 49})
+    assert compare_lines([row]) == [
+        "    2022-10-09 12SVB against the middle of 2022-10-04 and 2022-09-24: no dark patch near the site (noise 0.0071)",
+        "      a dark patch of 49 pixels where band 11 changed too, not counted",
+    ]

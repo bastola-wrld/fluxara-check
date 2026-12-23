@@ -135,11 +135,12 @@ FETCH_NOTE = (
     "usable, cloud, water or no data. A pass gets the worst verdict of its squares. The scene\n"
     "classes are ESA's own guess and two tiles of one pass can disagree, so look at a square\n"
     "before you trust a verdict near a limit.\n"
-    "A usable square is compared with the newest usable earlier pass of the same tile and orbit\n"
-    "in the site's period (MBMP, Varon et al. 2021). A dark patch is band 12 darker than band 11\n"
-    "predicts and darker than on the earlier pass, where band 11 stayed the same. Methane does\n"
-    "that, and so can other things. A hot spot is a pixel brighter in band 12 than in band 11, as\n"
-    "a flame can be. Both are observations near the site. Neither names a source."
+    "A usable square is compared with the middle value of up to three usable earlier passes of\n"
+    "the same tile and orbit in the site's period (MBMP, Varon et al. 2021). A dark patch is band\n"
+    "12 darker than band 11 predicts and darker than on the earlier passes, where band 11 stayed\n"
+    "the same, also under the patch as a whole. Cloud, shadow and 100 m around them are left out.\n"
+    "Methane does that, and so can other things. A hot spot is a pixel brighter in band 12 than\n"
+    "in band 11, as a flame can be. Both are observations near the site. Neither names a source."
 )
 SQUARE_COLUMNS = [
     "site_id",
@@ -186,6 +187,8 @@ SQUARE_COLUMNS = [
     "patch_strength",
     "patch_lowest",
     "patch_distance_m",
+    "patch_b11_change",
+    "moved_patch_pixels",
     "hot_pixels_target",
     "hot_pixels_reference",
     "hot_nearest_m",
@@ -705,6 +708,8 @@ def compare_lines(rows):
         else:
             text += f" ({row['compare_problem']})"
         lines.append(text)
+        if row["moved_patch_pixels"]:
+            lines.append(f"      a dark patch of {row['moved_patch_pixels']} pixels where band 11 changed too, not counted")
         earlier = "the earlier passes" if (row["references"] or 1) > 1 else "the earlier pass"
         hot = [(row["hot_pixels_target"] or 0, "this pass"), (row["hot_pixels_reference"] or 0, earlier)]
         hot = [f"{count_text(number, 'hot spot pixel')} on {which}" for number, which in hot if number]
@@ -808,6 +813,9 @@ def run_fetch(path, newest, limit, out_dir, http, out, clock=utc_now, sleep=time
             "hot_grow_pixels": mbmp.HOT_GROW,
             "dark_sigmas": mbmp.DARK_SIGMAS,
             "b11_sigmas": mbmp.B11_SIGMAS,
+            "b11_patch_noises": mbmp.B11_PATCH_NOISES,
+            "cloud_classes": list(mbmp.CLOUDY),
+            "cloud_gap_pixels": mbmp.CLOUD_GAP,
             "smallest_patch_pixels": mbmp.SMALLEST_PATCH,
             "near_m": mbmp.NEAR_M,
             "fewest_kept": mbmp.FEWEST_KEPT,

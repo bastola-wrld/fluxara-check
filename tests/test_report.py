@@ -92,6 +92,7 @@ FETCH_SETTINGS = {
     "fewest_kept": 0.5, "hot_factor": 2.0, "hot_grow_pixels": 5, "hot_ratio": 1.0,
     "judged_from": "Level-2A scene classes (SCL) in the middle of the square", "judged_pixels": 50, "kept_classes": [2, 4, 5, 7],
     "logins": 1, "median_of": 3, "most_images_per_site": 5, "most_reference_tries": 6, "near_m": 500.0, "newest_pass_only": True,
+    "b11_patch_noises": 1.0, "cloud_classes": [3, 8, 9, 10], "cloud_gap_pixels": 5,
     "retries": 0, "smallest_patch_pixels": 30, "square_pixels": 200, "water_limit": 0.5,
 }
 
@@ -256,8 +257,10 @@ def test_the_newest_usable_runs_are_taken_and_every_newer_one_passed_over_is_nam
     make_fetch(runs, "20261223T200200Z", site=failed)
     old_limits = dict(FETCH_SETTINGS, smallest_patch_pixels=5, hot_grow_pixels=2)
     make_fetch(runs, "20261223T200300Z", settings=old_limits)
-    step_8 = {key: value for key, value in FETCH_SETTINGS.items() if key not in ("median_of",)}
+    step_8 = {key: value for key, value in FETCH_SETTINGS.items() if key not in ("median_of", "b11_patch_noises")}
     make_fetch(runs, "20261223T200350Z", settings=dict(step_8, dark_sigmas=3.0, near_m=1000.0))
+    step_9 = {key: value for key, value in FETCH_SETTINGS.items() if key not in ("b11_patch_noises",)}
+    make_fetch(runs, "20261223T200355Z", settings=step_9)
     edited = make_fetch(runs, "20261223T200400Z")
     with (edited / "s2_squares.csv").open("a", encoding="utf-8") as handle:
         handle.write("one more line\n")
@@ -271,6 +274,7 @@ def test_the_newest_usable_runs_are_taken_and_every_newer_one_passed_over_is_nam
         ("20261223T200000Z", "emit", "made from code changed since commit 61669ba"),
         ("20261223T200500Z", "fetch", "s2_squares.csv is missing"),
         ("20261223T200400Z", "fetch", "s2_squares.csv was changed after the run"),
+        ("20261223T200355Z", "fetch", "made by code older than step 10, whose limits counted false patches at a second test site"),
         ("20261223T200350Z", "fetch", "made by code older than step 9, whose limits missed a known release of 7.36 t/h"),
         ("20261223T200300Z", "fetch", "made by code older than the finished step 7"),
         ("20261223T200200Z", "fetch", "2 images of the site could not be fetched"),
@@ -410,3 +414,21 @@ def test_a_bright_patch_of_one_pixel_is_one_pixel(tmp_path):
     text, _ = write(runs)
     assert "no dark patch near the site (noise 0.0166, biggest bright patch 1 pixel)" in text
     assert "## Comparison with earlier passes" in text.splitlines()
+
+
+def test_a_dark_patch_where_band_11_changed_too_is_named_and_not_counted(tmp_path):
+    # The real case of 9 Oct 2022 at Casa Grande.
+    runs = tmp_path / "runs"
+    make_emit(runs, "20261223T193628Z")
+    rows = copy.deepcopy(SQUARES)
+    rows[0]["moved_patch_pixels"] = "49"
+    rows[1]["moved_patch_pixels"] = "0"
+    make_fetch(runs, "20261223T192834Z", rows=rows)
+    text, _ = write(runs)
+    assert (
+        "  * A dark patch of 49 pixels near the site where band 11 changed too, as ground and shadow make it"
+        " and methane does not. Not counted."
+    ) in text
+    assert text.count("where band 11 changed too") == 1
+    assert "Cloud, shadow and 100 m around them are left out." in text
+    assert "Both sites were used to set the limits, so" in text
