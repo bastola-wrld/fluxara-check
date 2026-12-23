@@ -252,7 +252,10 @@ a small plume is not reported at all.
 
 Open points from steps 9 and 10: the limits were set on the Stanford releases of 2021 near
 Ehrenberg and of 2022 near Casa Grande, both in Arizona, so neither site can test them any
-more. A site they were not set on, with a known release above about 7 t/h, is still needed.
+more. Step 11 ran them unchanged at a source near Hassi Messaoud, Algeria (Varon et al. 2021):
+no dark patch on 12 passes before 9 October 2019, and one on 13 of 17 passes from 9 October to
+30 November 2019. No metered release above about 7 t/h at a site the limits were not set on
+is published, so a rate of error is still not known.
 
 Open points from the report step: a report covers the passes of one fetch run, so after
 `fetch --newest` it covers one pass. The owner still has to read the Copernicus and NASA

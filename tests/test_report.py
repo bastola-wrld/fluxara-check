@@ -434,7 +434,8 @@ def test_a_dark_patch_where_band_11_changed_too_is_named_and_not_counted(tmp_pat
     ) in text
     assert text.count("where band 11 changed too") == 1
     assert "Cloud, shadow and 100 m around them are left out." in text
-    assert "Both sites were used to set the limits, so" in text
+    assert "13 of 17 passes from 9 October to 30 November 2019 did." in text
+    assert "  sites are not yet a rate of error." in text
 
 
 def test_an_earlier_pass_passed_over_for_cloud_is_named(tmp_path):

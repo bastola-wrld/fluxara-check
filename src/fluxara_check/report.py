@@ -299,10 +299,14 @@ def build_report(site_id, emit, fetch, made_at, code, skipped):
         "  November 2021 near Ehrenberg, Arizona (Sherwin et al. 2023, doi:10.1038/s41598-023-30761-2),",
         "  this comparison found the release of 7.36 t/h and none of the releases of 5.09, 3.52, 1.67",
         "  and 1.38 t/h. A plume smaller than 7 t/h can be missed.",
-        "* How often it is wrong at other sites. At that site and at the Stanford site of 2022 near",
-        "  Casa Grande, Arizona (Chen et al. 2024, doi:10.5194/amt-17-765-2024), no pass without a",
-        "  release that could be seen gave a dark patch. Both sites were used to set the limits, so",
-        "  this says nothing yet about a site they were not set on.",
+        "* How often it is wrong at other sites. The limits were set at that site and at the Stanford",
+        "  site of 2022 near Casa Grande, Arizona (Sherwin et al. 2024, doi:10.5194/amt-17-765-2024),",
+        "  where no pass without a release that could be seen gave a dark patch. Unchanged, they were",
+        "  then run at a source near Hassi Messaoud, Algeria, that Varon et al. 2021 saw on 101 of 121",
+        "  passes from 9 October 2019 to 9 August 2020. There none of 12 passes from 27 August to 6",
+        "  October 2019 gave a dark patch, and 13 of 17 passes from 9 October to 30 November 2019 did.",
+        "  The paper gives no plume for each day, so the passes are not matched day by day. Three",
+        "  sites are not yet a rate of error.",
     ]
     days = [row["sensed_at"] for row in squares] + [day for row in squares for day in (row["reference_days"] or "").split(";")]
     years = sorted({day[:4] for day in days if day})

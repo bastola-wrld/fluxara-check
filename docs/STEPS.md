@@ -161,7 +161,7 @@ committed straight to main. From step 4 on every step has its own branch and pul
 
 * Branch: `step-10-holdout`
 * Test site: the Stanford controlled releases of 10 October to 30 November 2022 near Casa
-  Grande, Arizona, stack at 32.8218205, -111.7857730 (Chen et al. 2024,
+  Grande, Arizona, stack at 32.8218205, -111.7857730 (Sherwin et al. 2024,
   doi:10.5194/amt-17-765-2024). Every release there was about 1.5 t/h or less, so none is
   expected to show, and any dark patch near the site is a false one.
 * First real check, 23 December 2026, with the limits of step 9: 29 passes, 24 usable, 22
@@ -188,6 +188,27 @@ committed straight to main. From step 4 on every step has its own branch and pul
 * Found on the way: report took a fetch run made before D-056 when it was the newest usable
   one, and stopped on its missing column cloudy_reference_days. Such runs are now passed over
   and named, as older runs were before.
+
+## Step 11: checked at a third site
+
+* Branch: `step-11-third-site`
+* No third controlled release that Sentinel 2 can see is published with open data. The 2025
+  test of Stanford had releases of up to 1.18 t/h, again near Casa Grande. So the third site
+  is a source near Hassi Messaoud, Algeria, at 31.6585, 5.9053, that Varon et al. 2021
+  (doi:10.5194/amt-14-2771-2021) saw on 101 of 121 passes from 9 October 2019 to 9 August
+  2020, at 2.6 to 59.1 t/h. It has no meter, and the paper gives no plume for each day.
+* The limits were not changed for it (D-057).
+* Real check, 23 December 2026, from committed code fed7284: none of 12 passes from 27 August to
+  6 October 2019 gave a dark patch. From 9 October to 30 November 2019, 13 of 17 passes did,
+  all within 500 m. The paper shows a plume on 20 November; the comparison found a patch of
+  508 pixels 20 m from the site that day. The patch of 3 November lay 440 to 481 m away and
+  was the weakest, so it may be ground.
+* The site lies where two tiles overlap, 31SGR and 32SKA. Each pass is compared once on each
+  tile, and the two agreed on every pass. The report counts the pass once.
+* Found on the way: the paper on the Stanford releases of 2022 was cited as Chen et al. 2024.
+  Its first author is Sherwin. Fixed in the code and the docs; the pull request of step 10
+  still says Chen.
+* Still to do: the Stanford releases of 2025, as a second check on false patches.
 
 ## How a step is done
 
