@@ -224,6 +224,17 @@ committed straight to main. From step 4 on every step has its own branch and pul
 * fetch takes at most 100 images, so the 14 months near Casa Grande ran as three periods that
   overlap by about three weeks, as casagrande-2025a, b and c.
 
+## Step 12: a report a person can read
+
+* Branch: `step-12-plain-report`
+* A report on a real site has no release log to check against, so a dark patch there has to
+  read as a sign to look closer, not as a finding (D-059).
+* The report now opens with "In short": how many clear days were compared, the days with a
+  dark patch, and what EMIT saw. With no dark patch it says that small plumes can be missed.
+* Under each dark patch a line says what would back it up: the next clear pass of the same
+  tile, and EMIT on the same day. It does not change whether a patch is counted.
+* The words are kept plain on purpose, for a reader who is not a scientist.
+
 ## How a step is done
 
 1. A probe on the owner's Mac asks the real service, and its answers are kept.

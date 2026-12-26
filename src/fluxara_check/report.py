@@ -180,6 +180,64 @@ def short_time(text):
     return f"{when(text):%Y-%m-%d %H:%M} UTC"
 
 
+COMPARED = ("dark patch near the site", "no dark patch near the site")
+
+
+def compared_rows(squares):
+    """The usable squares that were compared with earlier passes."""
+    return [row for row in squares if row["verdict"] == "usable" and row["comparison"] in COMPARED]
+
+
+def check_text(row, squares, plumes, looks):
+    """What would back up one dark patch, in plain words: the next clear pass of the tile, and EMIT on that day."""
+    later = [other for other in compared_rows(squares) if other["tile"] == row["tile"] and other["sensed_at"] > row["sensed_at"]]
+    if later:
+        following = min(later, key=lambda other: other["sensed_at"])
+        again = "shows a dark patch too" if following["comparison"] == COMPARED[0] else "shows none"
+        text = f"The next clear pass, {following['sensed_at'][:10]}, {again}."
+    else:
+        text = "There is no later clear pass in this report."
+    day = row["sensed_at"][:10]
+    if any(plume["observed_at"][:10] == day for plume in plumes):
+        text += " EMIT saw a plume near the site that day."
+    elif any(look["started_at"][:10] == day for look in looks):
+        text += " EMIT looked that day and saw no plume near the site."
+    else:
+        text += " EMIT did not look that day."
+    return f"  * To check: this is a sign to look closer, not proof of gas. {text}"
+
+
+def summary_part(squares, plumes, looks):
+    """The report in a few plain lines, for a reader who reads nothing else."""
+    compared = compared_rows(squares)
+    days = sorted({row["sensed_at"][:10] for row in compared}, reverse=True)
+    dark = sorted({row["sensed_at"][:10] for row in compared if row["comparison"] == COMPARED[0]}, reverse=True)
+    lines = ["## In short", ""]
+    if not days:
+        lines.append("* No clear pass of Sentinel 2 could be compared, so this report says nothing about gas from it.")
+    else:
+        lines.append(f"* Sentinel 2 was compared with earlier passes on {count_text(len(days), 'clear day')}.")
+        if dark:
+            lines.append(
+                f"* A dark patch showed near the site on {count_text(len(dark), 'day')}: {', '.join(dark)}. Each is a sign"
+                " to look closer, not proof of gas. Under each one it says what would back it up."
+            )
+        else:
+            lines.append(
+                "* No dark patch showed near the site. That does not mean there was no gas: in tests,"
+                " plumes smaller than about 7 t/h were missed."
+            )
+    plume_days = sorted({plume["observed_at"][:10] for plume in plumes}, reverse=True)
+    if plume_days:
+        lines.append(f"* EMIT saw a plume near the site on {count_text(len(plume_days), 'day')}: {', '.join(plume_days)}.")
+    elif looks:
+        look_days = {look["started_at"][:10] for look in looks}
+        lines.append(f"* EMIT looked at the site on {count_text(len(look_days), 'day')} and saw no plume near it.")
+    else:
+        lines.append("* EMIT did not look at the site in this period.")
+    return lines
+
+
 def emit_part(run_dir, record, site_id):
     site = site_record(record, site_id)
     plumes = [row for row in read_rows(run_dir / record["tables"]["plumes"]["file"]) if row["site_id"] == site_id]
@@ -203,7 +261,7 @@ def emit_part(run_dir, record, site_id):
     return lines, plumes, looks
 
 
-def fetch_part(run_dir, record, site_id):
+def fetch_part(run_dir, record, site_id, plumes=(), looks=()):
     site = site_record(record, site_id)
     squares = [row for row in read_rows(run_dir / record["tables"]["squares"]["file"]) if row["site_id"] == site_id]
     search = site["image_search"]
@@ -242,6 +300,8 @@ def fetch_part(run_dir, record, site_id):
         else:
             text += f" ({row['compare_problem']})"
         lines.append(text)
+        if row["comparison"] == COMPARED[0]:
+            lines.append(check_text(row, squares, plumes, looks))
         if row["moved_patch_pixels"] and int(row["moved_patch_pixels"]):
             lines.append(
                 f"  * A dark patch of {count_text(int(row['moved_patch_pixels']), 'pixel')} near the site where band 11"
@@ -263,7 +323,8 @@ def fetch_part(run_dir, record, site_id):
     lines.append("A dark patch is band 12 darker than band 11 predicts and darker than on the earlier passes of")
     lines.append("the same orbit, where band 11 stayed the same. Methane does this, and so can other things.")
     lines.append("With several earlier passes, the middle value of their changes is used, pixel by pixel.")
-    lines.append("Cloud, shadow and 100 m around them are left out.")
+    lines.append("Cloud, shadow and 100 m around them are left out. A patch seen again on the next pass, or")
+    lines.append("with an EMIT plume the same day, is more likely gas, but a change in the ground can last days too.")
     return lines, squares
 
 
@@ -281,9 +342,11 @@ def build_report(site_id, emit, fetch, made_at, code, skipped):
     lines.append(f"* Point: {site['latitude']}, {site['longitude']}")
     lines.append(f"* Period: {first_day} to {last_day} ({count_text((last_day - first_day).days + 1, 'day')})")
     lines.append("")
-    emit_lines, _, _ = emit_part(emit_dir, emit_record, site_id)
-    fetch_lines, squares = fetch_part(fetch_dir, fetch_record, site_id)
+    emit_lines, plumes, looks = emit_part(emit_dir, emit_record, site_id)
+    fetch_lines, squares = fetch_part(fetch_dir, fetch_record, site_id, plumes, looks)
     lines += emit_lines + [""] + fetch_lines
+    place = lines.index("## The site")
+    lines[place:place] = summary_part(squares, plumes, looks) + [""]
     settings = fetch_record["fetch"]
     lines += ["", "## What this report does not show", ""]
     lines += [

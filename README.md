@@ -167,6 +167,9 @@ What `report` does:
   record. So commit before a run that a report will use.
 * A report written by code that was not committed says DRAFT at the top.
 * The report says what was seen and what was not. It names no source and gives no amount.
+* It opens with a few plain lines, "In short", for a reader who reads nothing else. Under each
+  dark patch it says what would back it up: whether the next clear pass of the same tile shows
+  one too, and whether EMIT saw a plume, looked and saw none, or did not look that day.
 
 ## The site list
 
