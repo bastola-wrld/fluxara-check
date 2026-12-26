@@ -179,6 +179,10 @@ def test_the_report_of_the_real_runs(runs):
         "Made 2026-12-23 20:00 UTC by fluxara-check 0.1.0, commit abcdef1.",
     ]
     for line in [
+        "## In short",
+        "* Sentinel 2 was compared with earlier passes on 1 clear day.",
+        "* No dark patch showed near the site. That does not mean there was no gas: in tests, plumes smaller than about 7 t/h were missed.",
+        "* EMIT saw a plume near the site on 1 day: 2025-09-22.",
         "* Point: 32.2412, -102.0489",
         "* Period: 2025-09-01 to 2025-09-30 (30 days)",
         "* Plume list (version 002): the whole period is inside the record.",
@@ -233,6 +237,70 @@ def test_a_dark_patch_and_a_hot_spot_are_written_as_observations(tmp_path):
         " A flame can do this. Left out of the comparison."
     ) in text
     assert "Methane does this, and so can other things." in text
+    assert (
+        "* A dark patch showed near the site on 1 day: 2025-09-28. Each is a sign to look closer, not proof of gas."
+        " Under each one it says what would back it up."
+    ) in text
+    assert (
+        "  * To check: this is a sign to look closer, not proof of gas. There is no later clear pass in this report."
+        " EMIT did not look that day."
+    ) in text
+    assert text.count("  * To check:") == 1
+    assert text.index("## In short") < text.index("## The site")
+
+
+def two_days(tmp_path, dark_later, plumes):
+    """A dark patch on 22 September 2025 on tile 13SGR, and the next clear pass of that tile on 28 September."""
+    runs = tmp_path / "runs"
+    make_emit(runs, "20261223T193628Z", plumes=plumes)
+    earlier = copy.deepcopy(SQUARES[0])
+    earlier.update({"sensed_at": "2025-09-22T17:21:31.025000+00:00", "product_id": "S2C_EARLIER_T13SGR",
+                    "comparison": "dark patch near the site", "patch_pixels": "50", "patch_distance_m": "20",
+                    "patch_strength": "-0.03"})
+    later = copy.deepcopy(SQUARES[0])
+    if dark_later:
+        later.update({"comparison": "dark patch near the site", "patch_pixels": "40", "patch_distance_m": "40",
+                      "patch_strength": "-0.02"})
+    make_fetch(runs, "20261223T192834Z", rows=[earlier, later])
+    return write(runs)[0]
+
+
+def test_a_dark_patch_says_what_the_next_pass_and_emit_saw(tmp_path):
+    text = two_days(tmp_path, dark_later=False, plumes=(dict(PLUME, observed_at="2025-09-22T20:49:33+00:00"),))
+    assert (
+        "  * To check: this is a sign to look closer, not proof of gas. The next clear pass, 2025-09-28, shows none."
+        " EMIT saw a plume near the site that day."
+    ) in text
+
+
+def test_a_dark_patch_seen_again_and_emit_without_a_plume(tmp_path):
+    text = two_days(tmp_path / "a", dark_later=True, plumes=())
+    assert (
+        "  * To check: this is a sign to look closer, not proof of gas. The next clear pass, 2025-09-28, shows a dark"
+        " patch too. EMIT looked that day and saw no plume near the site."
+    ) in text
+    assert "* A dark patch showed near the site on 2 days: 2025-09-28, 2025-09-22." in text
+    assert "* EMIT looked at the site on 1 day and saw no plume near it." in text
+    assert text.count("  * To check:") == 2
+
+
+def test_the_next_pass_is_of_the_same_tile(tmp_path):
+    # A pass of another tile on 25 September lies between, with a dark patch of its own.
+    runs = tmp_path / "runs"
+    make_emit(runs, "20261223T193628Z", plumes=())
+    earlier = copy.deepcopy(SQUARES[0])
+    earlier.update({"sensed_at": "2025-09-22T17:21:31.025000+00:00", "product_id": "S2C_EARLIER_T13SGR",
+                    "comparison": "dark patch near the site", "patch_pixels": "50", "patch_distance_m": "20",
+                    "patch_strength": "-0.03"})
+    between = copy.deepcopy(SQUARES[1])
+    between.update({"sensed_at": "2025-09-25T17:21:31.025000+00:00", "product_id": "S2C_BETWEEN_T14SKA",
+                    "comparison": "dark patch near the site", "patch_pixels": "45", "patch_distance_m": "30",
+                    "patch_strength": "-0.03"})
+    make_fetch(runs, "20261223T192834Z", rows=[earlier, between, copy.deepcopy(SQUARES[0])])
+    text, _ = write(runs)
+    assert "  * To check: this is a sign to look closer, not proof of gas. The next clear pass, 2025-09-28, shows none." in text
+    assert "The next clear pass, 2025-09-25" not in text
+    assert text.count("There is no later clear pass in this report.") == 1  # the pass of tile 14SKA
 
 
 def test_a_pass_without_a_usable_square_is_not_compared(tmp_path):
@@ -247,6 +315,8 @@ def test_a_pass_without_a_usable_square_is_not_compared(tmp_path):
     assert "* Days EMIT looked at the site: none" in text
     assert "  * 2025-09-28 17:21 UTC sentinel-2c: cloud (2 squares)" in text
     assert "No square was usable, so nothing was compared." in text
+    assert "* No clear pass of Sentinel 2 could be compared, so this report says nothing about gas from it." in text
+    assert "* EMIT did not look at the site in this period." in text
 
 
 def test_the_newest_usable_runs_are_taken_and_every_newer_one_passed_over_is_named(runs):
