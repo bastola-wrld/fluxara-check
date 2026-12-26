@@ -9,7 +9,7 @@ from xml.etree import ElementTree
 import rasterio
 import requests
 
-from fluxara_check import __version__, mbmp, report
+from fluxara_check import __version__, mbmp, pictures, report
 from fluxara_check.cdse import Copernicus, FetchError, LoginError, Patient, read_env
 from fluxara_check.coverage import check_emit_record, check_emit_scenes, check_s2_images
 from fluxara_check.emit import (
@@ -883,15 +883,44 @@ def radius(text):
     return number
 
 
+def make_pictures(fetch, site_id):
+    """
+    The pictures of the squares the report shows, drawn from the squares the fetch run kept.
+    Returns, by product id, the picture's file name or why there is none, and the pictures.
+    """
+    fetch_dir, record = fetch
+    found, drawn = {}, {}
+    for row in report.picture_rows(report.site_squares(fetch_dir, record, site_id)):
+        name = report.picture_name(row)
+        try:
+            b12 = pictures.read_band(fetch_dir / "squares" / row["b12_file"])
+            comparison = pictures.read_band(fetch_dir / "squares" / row["mbmp_file"])
+            drawn[name] = pictures.square_picture(b12, comparison, float(row["noise"]))
+            found[row["product_id"]] = (name, None)
+        except (rasterio.errors.RasterioError, ValueError) as error:
+            found[row["product_id"]] = (None, f"{type(error).__name__}: {error}"[:200])
+    return found, drawn
+
+
 def run_report(site_id, out_dir, out, clock=utc_now):
-    """Write report.md for one site in a new run folder, from the newest usable emit and fetch runs."""
+    """
+    Write report.md for one site in a new run folder, from the newest usable emit and fetch
+    runs, with its pictures, and the same report as report.html, one page with the pictures in it.
+    """
     started = clock()
     emit, fetch, skipped = report.choose_runs(pathlib.Path(out_dir) / "runs", site_id)
     code = code_version()
-    text = report.build_report(site_id, emit, fetch, started, code, skipped)
+    found, drawn = make_pictures(fetch, site_id)
+    text = report.build_report(site_id, emit, fetch, started, code, skipped, found)
     run_dir = start_run(out_dir, started)
     path = run_dir / "report.md"
     path.write_text(text, encoding="utf-8")
+    if drawn:
+        (run_dir / "pictures").mkdir()
+    for name, picture in drawn.items():
+        pictures.write_png(run_dir / name, picture)
+    page = run_dir / "report.html"
+    page.write_text(report.to_html(text, {name: (run_dir / name).read_bytes() for name in drawn}), encoding="utf-8")
     inputs = [
         {"run": run_dir_in.name, "command": record["command"], "commit": record["code"]["commit"], "tables": record["tables"]}
         for run_dir_in, record in (emit, fetch)
@@ -906,8 +935,11 @@ def run_report(site_id, out_dir, out, clock=utc_now):
         "inputs": inputs,
         "passed_over": [{"run": name, "command": command, "reason": why} for name, command, why in skipped],
         "report": {"file": "report.md", "sha256": file_sha256(path)},
+        "page": {"file": "report.html", "sha256": file_sha256(page)},
+        "pictures": [{"file": name, "sha256": file_sha256(run_dir / name)} for name in sorted(drawn)],
     })
     print(f"Report:     {path}", file=out)
+    print(f"Page:       {page} ({count_text(len(drawn), 'picture')})", file=out)
     print(f"Made from:  emit run {emit[0].name} and fetch run {fetch[0].name}", file=out)
     for name, command, why in skipped:
         print(f"Passed over {command} run {name}: {why}", file=out)

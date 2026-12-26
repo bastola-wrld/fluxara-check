@@ -235,6 +235,25 @@ committed straight to main. From step 4 on every step has its own branch and pul
   tile, and EMIT on the same day. It does not change whether a patch is counted.
 * The words are kept plain on purpose, for a reader who is not a scientist.
 
+## Step 13: pictures in the report
+
+* Branch: `step-13-pictures`
+* A probe drew seven kept squares as pictures on 26 December 2026: band 12 on the left, the
+  comparison on the right, the site and the 500 m ring marked.
+* What they showed: at Ehrenberg on 19 October 2021 and Hassi Messaoud on 20 November 2019 a
+  blue streak starts at the site, as a plume does. The false patches at Casa Grande on 30
+  September and 2 October 2025 are a blob on the edge of a field, in the same place both days.
+  Hassi Messaoud on 3 November 2019, counted only 440 to 481 m away, shows a thin streak from
+  the site out past the ring, and 16 October 2019, not counted, shows a thin one too. A person
+  looking at the picture sees what the limits alone cannot.
+* So the report now shows a picture for each pass with a dark patch and for the newest
+  compared pass (D-060). Of two tiles of one pass, the first by name is shown.
+* The pictures are drawn with rasterio, which the project already has, from the squares fetch
+  kept. Nothing is downloaded and no library is added.
+* The report is also written as report.html, with each picture inside it as a PNG, so it is
+  one file to open or send.
+* The limits were not changed for what the pictures show.
+
 ## How a step is done
 
 1. A probe on the owner's Mac asks the real service, and its answers are kept.

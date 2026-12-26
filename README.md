@@ -170,6 +170,12 @@ What `report` does:
 * It opens with a few plain lines, "In short", for a reader who reads nothing else. Under each
   dark patch it says what would back it up: whether the next clear pass of the same tile shows
   one too, and whether EMIT saw a plume, looked and saw none, or did not look that day.
+* Each pass with a dark patch, and the newest compared pass, gets a picture: the pass in band
+  12 on the left, the comparison on the right (blue darker, orange brighter, grey left out),
+  with a red cross at the site and a yellow ring at 500 m. A plume often shows as a blue streak
+  that starts at the site. The pictures are drawn from the squares fetch kept, in `pictures/`.
+* The same report is written as `report.html`, one page with the pictures inside it, that
+  opens in any browser and can be sent as one file.
 
 ## The site list
 
@@ -200,6 +206,7 @@ with its line number and stops.
 | `src/fluxara_check/judge.py` | Judges a square from its scene classes: usable, cloud, water or no data |
 | `src/fluxara_check/mbmp.py` | Compares a square with an earlier pass: dark patch near the site or not, and hot spots |
 | `src/fluxara_check/report.py` | Chooses the runs for a site and writes its one page report |
+| `src/fluxara_check/pictures.py` | Draws a compared square as a picture for the report |
 | `src/fluxara_check/geometry.py` | Search box around a site, distance from a site to an outline |
 | `src/fluxara_check/tables.py` | Writes sorted tables and their hashes |
 | `src/fluxara_check/runs.py` | Run folders and run records |

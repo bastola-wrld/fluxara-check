@@ -6,9 +6,12 @@ each that can be trusted: made from committed code, by code that has every step 
 relies on, with tables whose hashes still match the run record, for the same site and period,
 and with no image that failed. Every run it passes over is named with the reason.
 """
+import base64
 import csv
+import html
 import json
 import pathlib
+import re
 from datetime import date, datetime, timedelta
 
 from fluxara_check.judge import pass_verdict
@@ -188,6 +191,33 @@ def compared_rows(squares):
     return [row for row in squares if row["verdict"] == "usable" and row["comparison"] in COMPARED]
 
 
+def site_squares(run_dir, record, site_id):
+    """The rows of s2_squares.csv of a fetch run for one site."""
+    return [row for row in read_rows(run_dir / record["tables"]["squares"]["file"]) if row["site_id"] == site_id]
+
+
+def picture_rows(squares):
+    """
+    The squares the report shows as pictures (D-060): one for each pass with a dark patch, and
+    one for the newest compared pass, so the reader always sees the latest look. Of two tiles
+    of one pass, the first by name is shown.
+    """
+    rows = sorted((row for row in compared_rows(squares) if row["mbmp_file"]), key=lambda row: (row["sensed_at"], row["tile"]))
+    chosen = {}
+    for row in rows:
+        if row["comparison"] == COMPARED[0]:
+            chosen.setdefault(row["sensed_at"], row)
+    if rows:
+        newest = max(row["sensed_at"] for row in rows)
+        chosen.setdefault(newest, next(row for row in rows if row["sensed_at"] == newest))
+    return sorted(chosen.values(), key=lambda row: row["sensed_at"], reverse=True)
+
+
+def picture_name(row):
+    """The file name of a square's picture: the time of the pass and the tile."""
+    return f"pictures/{row['sensed_at'][:16].replace(':', '-')}_{row['tile']}.png"
+
+
 def check_text(row, squares, plumes, looks):
     """What would back up one dark patch, in plain words: the next clear pass of the tile, and EMIT on that day."""
     later = [other for other in compared_rows(squares) if other["tile"] == row["tile"] and other["sensed_at"] > row["sensed_at"]]
@@ -261,9 +291,10 @@ def emit_part(run_dir, record, site_id):
     return lines, plumes, looks
 
 
-def fetch_part(run_dir, record, site_id, plumes=(), looks=()):
+def fetch_part(run_dir, record, site_id, plumes=(), looks=(), pictures=None):
     site = site_record(record, site_id)
-    squares = [row for row in read_rows(run_dir / record["tables"]["squares"]["file"]) if row["site_id"] == site_id]
+    squares = site_squares(run_dir, record, site_id)
+    pictures = pictures or {}
     search = site["image_search"]
     lines = ["## Sentinel 2", ""]
     lines.append(
@@ -319,16 +350,27 @@ def fetch_part(run_dir, record, site_id, plumes=(), looks=()):
                     f"  * Hot spot on {day}: {count_text(int(number), 'pixel')} brighter in band 12 than in band 11,"
                     f" nearest {row['hot_nearest_m']} m from the site. A flame can do this. Left out of the comparison."
                 )
+        name, problem = pictures.get(row["product_id"], (None, None))
+        if name:
+            lines.append(f"  * ![{row['sensed_at'][:10]} {row['tile']}: the pass in band 12, and the comparison]({name})")
+        elif problem:
+            lines.append(f"  * No picture: {problem}")
     lines.append("")
     lines.append("A dark patch is band 12 darker than band 11 predicts and darker than on the earlier passes of")
     lines.append("the same orbit, where band 11 stayed the same. Methane does this, and so can other things.")
     lines.append("With several earlier passes, the middle value of their changes is used, pixel by pixel.")
     lines.append("Cloud, shadow and 100 m around them are left out. A patch seen again on the next pass, or")
     lines.append("with an EMIT plume the same day, is more likely gas, but a change in the ground can last days too.")
+    if any(name for name, _ in pictures.values()):
+        lines.append("")
+        lines.append("In each picture the left half is the pass in band 12, as the ground looks. The right half is")
+        lines.append("the comparison: blue is darker than the earlier passes, the deeper the stronger, up to 4 times")
+        lines.append("the noise; orange is brighter; light grey is left out. The red cross is the site and the")
+        lines.append("yellow ring is 500 m around it. A plume often shows as a blue streak that starts at the site.")
     return lines, squares
 
 
-def build_report(site_id, emit, fetch, made_at, code, skipped):
+def build_report(site_id, emit, fetch, made_at, code, skipped, pictures=None):
     emit_dir, emit_record = emit
     fetch_dir, fetch_record = fetch
     site = site_record(emit_record, site_id)
@@ -343,7 +385,7 @@ def build_report(site_id, emit, fetch, made_at, code, skipped):
     lines.append(f"* Period: {first_day} to {last_day} ({count_text((last_day - first_day).days + 1, 'day')})")
     lines.append("")
     emit_lines, plumes, looks = emit_part(emit_dir, emit_record, site_id)
-    fetch_lines, squares = fetch_part(fetch_dir, fetch_record, site_id, plumes, looks)
+    fetch_lines, squares = fetch_part(fetch_dir, fetch_record, site_id, plumes, looks, pictures)
     lines += emit_lines + [""] + fetch_lines
     place = lines.index("## The site")
     lines[place:place] = summary_part(squares, plumes, looks) + [""]
@@ -397,3 +439,67 @@ def build_report(site_id, emit, fetch, made_at, code, skipped):
         lines += ["", "Runs passed over:", ""]
         lines += [f"* {command} run {name}: {why}" for name, command, why in skipped]
     return "\n".join(lines) + "\n"
+
+
+PAGE_STYLE = (
+    "body{font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;max-width:860px;margin:2em auto;padding:0 1em;"
+    "line-height:1.5;color:#1d1d1f}h1{font-size:1.6em}h2{font-size:1.2em;margin-top:1.8em;border-bottom:1px solid #ddd}"
+    "li.sub{margin-left:1.5em;list-style:circle}img{width:812px;max-width:100%;image-rendering:pixelated;margin:.4em 0}"
+)
+PICTURE_LINE = re.compile(r"(?:  )?\* !\[(?P<alt>[^\]]*)\]\((?P<name>[^)]+)\)")
+
+
+def to_html(text, images):
+    """
+    The report as one HTML page that opens in any browser, with each picture inside it, so the
+    page can be sent as one file. images maps a picture's file name to its PNG bytes.
+    """
+    lines = text.splitlines()
+    title = html.escape(lines[0].lstrip("# ")) if lines else "Site check"
+    out = ["<!DOCTYPE html>", '<html lang="en"><head><meta charset="utf-8">', f"<title>{title}</title>",
+           f"<style>{PAGE_STYLE}</style></head><body>"]
+    paragraph, in_list = [], False
+
+    def close():
+        nonlocal paragraph, in_list
+        if paragraph:
+            out.append(f"<p>{html.escape(' '.join(paragraph))}</p>")
+            paragraph = []
+        if in_list:
+            out.append("</ul>")
+            in_list = False
+
+    for line in lines:
+        picture = PICTURE_LINE.fullmatch(line)
+        if line.startswith(("## ", "# ")):
+            close()
+            level = 1 if line.startswith("# ") else 2
+            out.append(f"<h{level}>{html.escape(line.split(' ', 1)[1])}</h{level}>")
+        elif picture or line.startswith(("* ", "  * ")):
+            if paragraph:
+                out.append(f"<p>{html.escape(' '.join(paragraph))}</p>")
+                paragraph = []
+            if not in_list:
+                out.append("<ul>")
+                in_list = True
+            kind = ' class="sub"' if line.startswith("  ") else ""
+            if picture:
+                data = images.get(picture["name"])
+                alt = html.escape(picture["alt"], quote=True)
+                if data is None:
+                    body = f"{alt} (picture missing)"
+                else:
+                    body = f'<img alt="{alt}" src="data:image/png;base64,{base64.b64encode(data).decode("ascii")}">'
+                out.append(f"<li{kind}>{body}</li>")
+            else:
+                out.append(f"<li{kind}>{html.escape(line.split('* ', 1)[1])}</li>")
+        elif not line.strip():
+            close()
+        else:
+            if in_list:
+                out.append("</ul>")
+                in_list = False
+            paragraph.append(line.strip())
+    close()
+    out.append("</body></html>")
+    return "\n".join(out) + "\n"
