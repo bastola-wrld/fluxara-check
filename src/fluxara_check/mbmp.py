@@ -54,7 +54,7 @@ NEAR_M = 500.0
 PIXEL_M = 20.0
 # Methane darkens band 12 only, so a dark patch counts only where band 11 under it, as its
 # middle value, moved by no more than B11_PATCH_NOISES times the noise of band 11 (D-054). On
-# 23 Dec 2026, at the Stanford site of 2022 near Casa Grande, Arizona (Chen et al. 2024,
+# 23 Dec 2026, at the Stanford site of 2022 near Casa Grande, Arizona (Sherwin et al. 2024,
 # doi:10.5194/amt-17-765-2024), where the limits above were not set, 3 of 22 compared passes
 # had a dark patch of 49 to 117 pixels near the site, two of them before any release. Band 11
 # under them moved by 1.16, 1.43 and 1.44 times its noise; under the release of 7.36 t/h of
