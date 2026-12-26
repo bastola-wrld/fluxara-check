@@ -3,7 +3,7 @@
 One line for each choice. A decision is changed by adding a new line, never by editing an
 old one.
 
-D-001 to D-059 were proposed by Claude on 23 December 2026. Committing this file means the
+D-001 to D-060 were proposed by Claude on 23 December 2026. Committing this file means the
 owner accepts them. Strike any he does not accept before the first commit.
 
 | No | Date | Decision | Why |
@@ -67,3 +67,4 @@ owner accepts them. Strike any he does not accept before the first commit.
 | D-057 | 2026-12-23 | The third site is the source near Hassi Messaoud, Algeria, at 31.6585, 5.9053, of Varon et al. 2021, checked from 20 August to 30 November 2019. The limits were not changed for it | No third metered release that Sentinel 2 can see is published with open data. The source emitted at 2.6 to 59.1 t/h on 101 of 121 passes from 9 October 2019, in desert the limits were not set on, and the passes before it was seen are a check on false patches |
 | D-058 | 2026-12-26 | The limits were run unchanged on the 106 Stanford releases of 2024 and 2025 timed to a Sentinel 2 pass. The dark patches near Casa Grande on 30 September, 2 and 3 October 2025 are counted as false, not as releases found, and the limits are not changed for them | 2 October had no release; the releases of 30 September and 3 October were 206 and 454 kg/h, while none of the 9 releases of 1 t/h or more was found. Changing the limits on a test site would make it a site they were set on |
 | D-059 | 2026-12-26 | The report opens with a short plain summary, and under each dark patch says what would back it up: whether the next clear pass of the same tile shows one too, and whether EMIT saw a plume, looked and saw none, or did not look that day. This changes no limit and no count | A report on a real site has no release log, so each dark patch must read as a sign to look closer, not as a finding. At Casa Grande in 2025 three passes in four days showed a patch that the release log showed to be false, so a patch seen again is named as more likely gas, never as proof |
+| D-060 | 2026-12-26 | The report shows a picture for each pass with a dark patch and for the newest compared pass: band 12 beside the comparison, with the site and the 500 m ring marked, drawn with rasterio from the squares fetch kept. It is also written as report.html with the pictures inside. The limits are not changed | On 26 December 2026 a probe drew seven kept squares. The plumes at Ehrenberg on 19 October 2021 and Hassi Messaoud on 20 November 2019 are blue streaks that start at the site; the false patches at Casa Grande on 30 September and 2 October 2025 are a blob on a field edge. Hassi Messaoud on 16 October 2019, not counted, shows a thin streak too. Words alone could not show this |

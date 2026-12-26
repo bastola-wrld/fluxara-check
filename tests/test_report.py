@@ -5,13 +5,16 @@ run 20261223T192834Z, as read by the step 8 probe.
 """
 import copy
 import json
+import warnings
 from datetime import UTC, datetime
 
+import numpy
 import pytest
+import rasterio
 
 from fluxara_check import report
-from fluxara_check.cli import SQUARE_COLUMNS, main
-from fluxara_check.tables import write_table
+from fluxara_check.cli import SQUARE_COLUMNS, main, make_pictures
+from fluxara_check.tables import file_sha256, write_table
 
 SITE_ID = "demo-whole"
 EMIT_COMMIT = "61669ba2eae68ed28314ac7e21d52be9813feacc"
@@ -445,6 +448,7 @@ def test_the_report_command_writes_the_report_and_a_run_record(runs, capsys):
     assert len(record["report"]["sha256"]) == 64
     assert capsys.readouterr().out.splitlines() == [
         f"Report:     {run_dir / 'report.md'}",
+        f"Page:       {run_dir / 'report.html'} (0 pictures)",
         "Made from:  emit run 20261223T193628Z and fetch run 20261223T192834Z",
         f"Run record: {run_dir / 'run.json'}",
     ]
@@ -520,3 +524,113 @@ def test_an_earlier_pass_passed_over_for_cloud_is_named(tmp_path):
         "  * Earlier passes not used because cloud or shadow would have left too little clear ground: 2025-09-18."
     ) in text
     assert text.count("Earlier passes not used") == 1
+
+
+def square_files(fetch_dir, row, dark):
+    """The band 12 square and the comparison of a row on disk, as fetch keeps them."""
+    profile = {"driver": "GTiff", "width": 200, "height": 200, "count": 1, "crs": "EPSG:32613",
+               "transform": rasterio.transform.from_origin(600000, 3570000, 20, 20)}
+    comparison = numpy.zeros((200, 200), dtype="float32")
+    if dark:
+        comparison[80:100, 98:104] = -0.05
+    for key, values in (("b12_file", numpy.full((200, 200), 4000, dtype="uint16")), ("mbmp_file", comparison)):
+        path = fetch_dir / "squares" / row[key]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with rasterio.open(path, "w", dtype=values.dtype, **profile) as square:
+            square.write(values, 1)
+
+
+def two_days_on_disk(runs):
+    """A dark patch on 22 September 2025 and the newest pass on 28 September, with their squares on disk."""
+    make_emit(runs, "20261223T193628Z", plumes=())
+    earlier = copy.deepcopy(SQUARES[0])
+    earlier.update({"sensed_at": "2025-09-22T17:21:31.025000+00:00", "product_id": "S2C_EARLIER_T13SGR",
+                    "comparison": "dark patch near the site", "patch_pixels": "120", "patch_distance_m": "0",
+                    "patch_strength": "-0.05", "b12_file": "site_0001/earlier_B12.tif",
+                    "mbmp_file": "site_0001/earlier_MBMP.tif"})
+    later = copy.deepcopy(SQUARES[0])
+    later.update({"b12_file": "site_0001/later_B12.tif", "mbmp_file": "site_0001/later_MBMP.tif"})
+    other_tile = copy.deepcopy(SQUARES[1])
+    other_tile.update({"b12_file": "site_0001/other_B12.tif", "mbmp_file": "site_0001/other_MBMP.tif"})
+    fetch_dir = make_fetch(runs, "20261223T192834Z", rows=[earlier, later, other_tile])
+    square_files(fetch_dir, earlier, dark=True)
+    square_files(fetch_dir, later, dark=False)
+    square_files(fetch_dir, other_tile, dark=False)
+
+
+def test_the_squares_shown_are_each_dark_patch_and_the_newest_pass():
+    def row(day, tile, comparison, mbmp="x.tif", verdict="usable"):
+        return {"sensed_at": f"2025-09-{day}T17:00:00+00:00", "tile": tile, "comparison": comparison,
+                "mbmp_file": mbmp, "verdict": verdict}
+    rows = [
+        row("28", "14SKA", "no dark patch near the site"), row("28", "13SGR", "no dark patch near the site"),
+        row("25", "14SKA", "dark patch near the site"), row("25", "13SGR", "dark patch near the site"),
+        row("22", "13SGR", "no dark patch near the site"), row("20", "13SGR", "dark patch near the site", mbmp=""),
+        row("29", "13SGR", "not compared", verdict="cloud"),
+    ]
+    shown = report.picture_rows(rows)
+    assert [(r["sensed_at"][8:10], r["tile"]) for r in shown] == [("28", "13SGR"), ("25", "13SGR")]
+    assert report.picture_name(shown[1]) == "pictures/2025-09-25T17-00_13SGR.png"
+    assert report.picture_rows([]) == []
+
+
+def test_the_report_command_draws_the_pictures_and_writes_one_page(tmp_path, capsys):
+    runs = tmp_path / "data" / "runs"
+    two_days_on_disk(runs)
+    assert main(["report", SITE_ID, "--out", str(tmp_path / "data")], clock=lambda: MADE) == 0
+    run_dir = runs / "20261223T200000Z"
+    text = (run_dir / "report.md").read_text(encoding="utf-8")
+    for name, day in (("pictures/2025-09-22T17-21_13SGR.png", "2025-09-22"), ("pictures/2025-09-28T17-21_13SGR.png", "2025-09-28")):
+        assert f"  * ![{day} 13SGR: the pass in band 12, and the comparison]({name})" in text
+        assert (run_dir / name).read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+    assert text.count("  * ![") == 2
+    assert "No picture" not in text
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", rasterio.errors.NotGeoreferencedWarning)
+        with rasterio.open(run_dir / "pictures/2025-09-22T17-21_13SGR.png") as picture:
+            drawn = picture.read().transpose(1, 2, 0)
+    assert tuple(drawn[90, 206 + 101]) == (78, 108, 214)  # the dark patch, 3 times the noise of 0.0166: three quarters blue
+    assert tuple(drawn[150, 206 + 150]) == (255, 255, 255)  # no change
+    assert tuple(drawn[90, 101]) == (0, 0, 0)  # band 12 is even everywhere, so its stretch is flat
+    assert "The red cross is the site and the" in text
+    page = (run_dir / "report.html").read_text(encoding="utf-8")
+    assert page.startswith("<!DOCTYPE html>")
+    assert page.count('src="data:image/png;base64,') == 2
+    assert "picture missing" not in page
+    assert "<h2>In short</h2>" in page
+    record = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+    assert [picture["file"] for picture in record["pictures"]] == ["pictures/2025-09-22T17-21_13SGR.png", "pictures/2025-09-28T17-21_13SGR.png"]
+    assert record["page"]["sha256"] == file_sha256(run_dir / "report.html")
+    assert f"Page:       {run_dir / 'report.html'} (2 pictures)" in capsys.readouterr().out
+
+
+def test_a_square_that_cannot_be_read_says_why_there_is_no_picture(runs):
+    text, _ = write_with_pictures(runs)
+    assert "  * No picture: RasterioIOError: " in text
+    assert "  * ![" not in text
+    assert "In each picture" not in text
+
+
+def write_with_pictures(runs):
+    emit, fetch, passed_over = report.choose_runs(runs, SITE_ID)
+    found, drawn = make_pictures(fetch, SITE_ID)
+    return report.build_report(SITE_ID, emit, fetch, MADE, CODE, passed_over, found), drawn
+
+
+def test_the_page_is_the_report_in_html_with_its_pictures_inside():
+    lines = [
+        "# Site check: a <b> site", "", "A line", "that goes on.", "", "## In short", "",
+        "* A & B", "  * under it", "  * ![day: the pass](pictures/a.png)", "  * ![gone](pictures/b.png)", "", "Last words.",
+    ]
+    text = "".join(line + "\n" for line in lines)
+    page = report.to_html(text, {"pictures/a.png": b"PNGDATA"})
+    assert "<title>Site check: a &lt;b&gt; site</title>" in page
+    assert "<h1>Site check: a &lt;b&gt; site</h1>" in page
+    assert "<p>A line that goes on.</p>" in page
+    assert "<h2>In short</h2>" in page
+    assert "<li>A &amp; B</li>" in page and '<li class="sub">under it</li>' in page
+    assert '<li class="sub"><img alt="day: the pass" src="data:image/png;base64,UE5HREFUQQ=="></li>' in page
+    assert '<li class="sub">gone (picture missing)</li>' in page
+    assert "<p>Last words.</p>" in page
+    assert page.count("<ul>") == page.count("</ul>") == 1
+    assert page.endswith("</body></html>\n")
