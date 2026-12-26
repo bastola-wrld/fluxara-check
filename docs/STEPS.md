@@ -208,7 +208,21 @@ committed straight to main. From step 4 on every step has its own branch and pul
 * Found on the way: the paper on the Stanford releases of 2022 was cited as Chen et al. 2024.
   Its first author is Sherwin. Fixed in the code and the docs; the pull request of step 10
   still says Chen.
-* Still to do: the Stanford releases of 2025, as a second check on false patches.
+* Part two, 26 December 2026, from committed code 3d552d9: the Stanford releases of 2024 and
+  2025 (Reuland et al. 2025, doi:10.25740/qh001qt3946, CC BY 4.0). A probe read the summary
+  file of each of the 106 releases timed to a Sentinel 2 pass: 9 near Evanston, Wyoming, at
+  41.276075, -110.93061, from 9 August to 13 October 2024, and 97 near Casa Grande at
+  32.821749, -111.785795, from 14 November 2024 to 29 December 2025, all of 72 to 1184 kg/h.
+* Evanston, a place the limits were not set on: 13 compared passes, 8 of them during a release,
+  no dark patch. Two patches where band 11 changed too, on 4 and 29 August, were not counted.
+* Casa Grande: 134 compared days, 71 of them during a release. A dark patch on 30 September
+  (release of 206 kg/h), 2 October (no release) and 3 October 2025 (release of 454 kg/h), 45 to
+  141 m from the site. None of the 9 releases of 1 t/h or more was found, so the three are one
+  change of the ground over four days, counted as false (D-058).
+* The release table names the passes with a Sentinel 2 release only. Stanford also released
+  for other satellites, so a pass without one is not known to be clean.
+* fetch takes at most 100 images, so the 14 months near Casa Grande ran as three periods that
+  overlap by about three weeks, as casagrande-2025a, b and c.
 
 ## How a step is done
 

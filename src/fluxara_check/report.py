@@ -305,8 +305,13 @@ def build_report(site_id, emit, fetch, made_at, code, skipped):
         "  then run at a source near Hassi Messaoud, Algeria, that Varon et al. 2021 saw on 101 of 121",
         "  passes from 9 October 2019 to 9 August 2020. There none of 12 passes from 27 August to 6",
         "  October 2019 gave a dark patch, and 13 of 17 passes from 9 October to 30 November 2019 did.",
-        "  The paper gives no plume for each day, so the passes are not matched day by day. Three",
-        "  sites are not yet a rate of error.",
+        "  The paper gives no plume for each day, so the passes are not matched day by day.",
+        "* They were also run on the Stanford releases of 2024 and 2025 (Reuland et al. 2025,",
+        "  doi:10.25740/qh001qt3946), each of 1.2 t/h or less. Near Evanston, Wyoming, none of 13",
+        "  compared passes gave a dark patch, 8 of them during a release. Near Casa Grande, 3 of 134",
+        "  compared days from November 2024 to December 2025 did: 30 September, 2 and 3 October 2025.",
+        "  2 October had no release, and 9 releases of 1 t/h or more were not found, so the three are",
+        "  counted as false. Four sites are not yet a rate of error.",
     ]
     days = [row["sensed_at"] for row in squares] + [day for row in squares for day in (row["reference_days"] or "").split(";")]
     years = sorted({day[:4] for day in days if day})

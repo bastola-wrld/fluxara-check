@@ -255,7 +255,9 @@ Ehrenberg and of 2022 near Casa Grande, both in Arizona, so neither site can tes
 more. Step 11 ran them unchanged at a source near Hassi Messaoud, Algeria (Varon et al. 2021):
 no dark patch on 12 passes before 9 October 2019, and one on 13 of 17 passes from 9 October to
 30 November 2019. No metered release above about 7 t/h at a site the limits were not set on
-is published, so a rate of error is still not known.
+is published, so a rate of error is still not known. On the Stanford releases of 2024 and 2025
+(Reuland et al. 2025), all of 1.2 t/h or less, none was found; near Evanston, Wyoming no pass gave
+a dark patch, and near Casa Grande 3 of 134 compared days did, counted as false.
 
 Open points from the report step: a report covers the passes of one fetch run, so after
 `fetch --newest` it covers one pass. The owner still has to read the Copernicus and NASA
