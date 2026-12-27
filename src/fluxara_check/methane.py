@@ -97,7 +97,8 @@ VARON_BOXES = {
     "sentinel-2a": {"B11": (1568.2, 1659.2), "B12": (2114.9, 2289.9)},
     "sentinel-2b": {"B11": (1563.4, 1657.4), "B12": (2093.2, 2278.2)},
 }
-VARON_RESULT = {"sentinel-2a": -0.029, "sentinel-2b": -0.022}
+VARON_RESULT = {"sentinel-2a": -0.029, "sentinel-2b": -0.022}  # band 12 against band 11 (their MBSP)
+VARON_BAND_12 = {"sentinel-2a": -0.035, "sentinel-2b": -0.027}  # band 12 alone (their SBMP)
 VARON_AMOUNT = 0.65
 VARON_SUN_ZENITH = 40.0
 VARON_TOLERANCE = 0.15
@@ -295,11 +296,14 @@ def air_mass(sun_zenith_deg, view_zenith_deg):
     return 1 / math.cos(math.radians(sun_zenith_deg)) + 1 / math.cos(math.radians(view_zenith_deg))
 
 
-def optical_depths(cross_sections, model_layers, columns, height_m):
+def optical_depths(cross_sections, model_layers, columns, height_m, spread="plume"):
     """
     For ground at this height: the optical depth of the whole air above it, and the extra
-    optical depth per mol/m2 of methane spread over the lowest PLUME_DEPTH_M by air, for each
-    band. cross_sections[gas][band] holds one row per layer, in cm2 per molecule.
+    optical depth per mol/m2 of methane, for each band. With spread "plume" the extra methane
+    is spread over the lowest PLUME_DEPTH_M by air, as for a plume. With spread "column" it is
+    spread like the background methane over the whole column above the ground, as when the
+    methane column is doubled. cross_sections[gas][band] holds one row per layer, in cm2 per
+    molecule.
     """
     if not any(abs(layer["bottom_m"] - height_m) < 1e-6 for layer in model_layers):
         raise TableError(f"no layer starts at the ground height {height_m} m")
@@ -308,7 +312,13 @@ def optical_depths(cross_sections, model_layers, columns, height_m):
     if not plume.any():
         raise TableError(f"no layer starts at the ground height {height_m} m")
     air = numpy.array([layer["air_mol_m2"] for layer in model_layers])
-    share = numpy.where(plume, air, 0.0) / air[plume].sum()
+    if spread == "column":
+        plume = above
+        share = numpy.where(above, columns["CH4"], 0.0) / columns["CH4"][above].sum()
+    elif spread == "plume":
+        share = numpy.where(plume, air, 0.0) / air[plume].sum()
+    else:
+        raise ValueError(f"unknown spread {spread}")
     per_mol = AVOGADRO * 1e-4  # mol/m2 to molecules/cm2
     depths = {}
     for band in WINDOWS:
@@ -318,6 +328,14 @@ def optical_depths(cross_sections, model_layers, columns, height_m):
         extra = (share[plume, None] * per_mol * cross_sections["CH4"][band][plume]).sum(axis=0)
         depths[band] = (background, extra)
     return depths
+
+
+def band_fraction(depths, weights, amf, amount, band):
+    """How much one band's light changes, as a fraction, when amount mol/m2 of methane is added."""
+    background, extra = depths[band]
+    clear = numpy.exp(-amf * background)
+    with_gas = clear * numpy.exp(-amf * amount * extra)
+    return (weights[band] * with_gas).sum() / (weights[band] * clear).sum() - 1
 
 
 def band_change(depths, weights, amf, amount):
@@ -371,25 +389,45 @@ def build_table(cross_sections, responses, heights=HEIGHTS_M, air_masses=AIR_MAS
 
 def varon_check(cross_sections, responses, model_layers=None, columns=None):
     """
-    Varon et al.'s case: sea level, sun 40 degrees from overhead, view straight down, 0.65
-    mol/m2 more methane. Returns one row per satellite: ours with their band windows (the
-    like for like check), ours with ESA's response, theirs, and whether ours is near enough.
+    Varon et al.'s case: sea level, sun 40 degrees from overhead, view straight down, the
+    methane column doubled (0.65 mol/m2 more). Their words are "a doubling of the methane
+    column", so the extra methane is spread like the background over the whole column (D-065).
+    For each satellite: band 12 alone, band 11 alone and the band 12 to band 11 change, with
+    their band windows and with ESA's response, both for the doubled column and for the same
+    amount in the lowest 500 m. It passes when, with their band windows and the doubled
+    column, both band 12 alone and the change are within VARON_TOLERANCE of theirs.
     """
     model_layers = model_layers or layers()
     columns = columns or gas_columns(model_layers)
-    depths = optical_depths(cross_sections, model_layers, columns, 0.0)
+    depths = {spread: optical_depths(cross_sections, model_layers, columns, 0.0, spread) for spread in ("column", "plume")}
     amf = air_mass(VARON_SUN_ZENITH, 0.0)
     nu = {band: wavenumbers(band) for band in WINDOWS}
     rows = []
     for platform in sorted(set(responses) | set(VARON_BOXES)):
-        row = {"platform": platform, "varon": VARON_RESULT.get(platform), "boxes": None, "esa_response": None, "passed": None}
+        row = {
+            "platform": platform,
+            "varon": VARON_RESULT.get(platform),
+            "varon_band_12": VARON_BAND_12.get(platform),
+            "passed": None,
+        }
+        shapes = {}
         if platform in VARON_BOXES:
-            weights = {band: band_weights(nu[band], *box_response(*VARON_BOXES[platform][band])) for band in WINDOWS}
-            row["boxes"] = round(float(band_change(depths, weights, amf, VARON_AMOUNT)), 5)
-            row["passed"] = abs(row["boxes"] / row["varon"] - 1) <= VARON_TOLERANCE
+            shapes["boxes"] = {band: band_weights(nu[band], *box_response(*VARON_BOXES[platform][band])) for band in WINDOWS}
         if platform in responses:
-            weights = {band: band_weights(nu[band], *responses[platform][band]) for band in WINDOWS}
-            row["esa_response"] = round(float(band_change(depths, weights, amf, VARON_AMOUNT)), 5)
+            shapes["esa"] = {band: band_weights(nu[band], *responses[platform][band]) for band in WINDOWS}
+        for shape, weights in shapes.items():
+            for spread, found in depths.items():
+                key = f"{shape}_{spread}"
+                row[key] = {
+                    "band_12": round(float(band_fraction(found, weights, amf, VARON_AMOUNT, "B12")), 5),
+                    "band_11": round(float(band_fraction(found, weights, amf, VARON_AMOUNT, "B11")), 5),
+                    "change": round(float(band_change(found, weights, amf, VARON_AMOUNT)), 5),
+                }
+        if "boxes" in shapes:
+            ours = row["boxes_column"]
+            near_change = abs(ours["change"] / row["varon"] - 1) <= VARON_TOLERANCE
+            near_band_12 = abs(ours["band_12"] / row["varon_band_12"] - 1) <= VARON_TOLERANCE
+            row["passed"] = bool(near_change and near_band_12)
         rows.append(row)
     return rows
 
@@ -399,6 +437,7 @@ def fetch_lines(hapi, folder):
     Download from HITRAN, through HAPI, the lines of every isotopologue of each gas in each
     band window plus FETCH_MARGIN, into folder. Returns the number of lines of each table.
     """
+    pathlib.Path(folder).mkdir(parents=True, exist_ok=True)  # HAPI makes only the last folder
     hapi.db_begin(str(folder))
     counts = {}
     for gas, molecule in GASES.items():
@@ -433,6 +472,28 @@ def compute_cross_sections(hapi, model_layers=None, say=print):
                 rows[number] = values
             found[gas][band] = rows
             say(f"  {gas} {band}: {len(model_layers)} layers done")
+    return found
+
+
+def save_cross_sections(path, settings, cross_sections):
+    """Keep the cross sections, so that the table can be built again without HAPI's long sums."""
+    arrays = {f"{gas}__{band}": rows for gas, bands in cross_sections.items() for band, rows in bands.items()}
+    numpy.savez(path, settings=numpy.array(settings), **arrays)
+
+
+def load_cross_sections(path, settings):
+    """The kept cross sections, or None when there are none or they were made with other lines or layers."""
+    if not pathlib.Path(path).exists():
+        return None
+    with numpy.load(path) as saved:
+        same = str(saved["settings"]) == settings
+        if not same:
+            return None
+        found = {gas: {} for gas in GASES}
+        for key in saved.files:
+            if "__" in key:
+                gas, band = key.split("__", 1)
+                found[gas][band] = saved[key]
     return found
 
 
@@ -528,8 +589,15 @@ def build(hapi, product_metadata, out_dir, say=print, clock=None):
     for table, count in counts.items():
         say(f"  {table}: {count} lines")
     model_layers = layers()
-    say(f"Working out cross sections for {len(model_layers)} layers ...")
-    cross_sections = compute_cross_sections(hapi, model_layers, say)
+    cache = out_dir / "cross_sections.npz"
+    settings = json.dumps({"lines": counts, "edges": LAYER_EDGES_M, "windows": WINDOWS, "step": STEP_CM}, sort_keys=True)
+    cross_sections = load_cross_sections(cache, settings)
+    if cross_sections is None:
+        say(f"Working out cross sections for {len(model_layers)} layers ...")
+        cross_sections = compute_cross_sections(hapi, model_layers, say)
+        save_cross_sections(cache, settings, cross_sections)
+    else:
+        say(f"Cross sections read from {cache}, made earlier with the same lines and layers")
     say("Building the table ...")
     table = build_table(cross_sections, responses, model_layers=model_layers)
     rows = varon_check(cross_sections, responses, model_layers=model_layers)
@@ -553,20 +621,33 @@ def build(hapi, product_metadata, out_dir, say=print, clock=None):
 
 
 def check_lines(rows):
-    """The check against Varon et al. 2021 as lines to print, and whether every row with a result of theirs passed."""
-    lines = [f"Check against Varon et al. 2021 (sea level, sun at {VARON_SUN_ZENITH:g} degrees, view straight down, +{VARON_AMOUNT} mol/m2):"]
+    """The check against Varon et al. 2021 as lines to print, and whether every satellite with values of theirs passed."""
+    lines = [
+        f"Check against Varon et al. 2021 (sea level, sun at {VARON_SUN_ZENITH:g} degrees, view straight down, +{VARON_AMOUNT} mol/m2):",
+        "  columns: band 12 alone / band 11 alone / band 12 against band 11",
+    ]
     passed = True
+
+    def show(values):
+        return f"{values['band_12']} / {values['band_11']} / {values['change']}"
+
     for row in rows:
-        parts = [f"  {row['platform']}:"]
+        lines.append(f"  {row['platform']}:")
         if row["varon"] is not None:
-            parts.append(f"theirs {row['varon']}, ours with their band windows {row['boxes']}")
-            verdict = "within" if row["passed"] else "NOT within"
-            parts.append(f"({verdict} {VARON_TOLERANCE:.0%})")
-            passed = passed and bool(row["passed"])
+            lines.append(f"    theirs, column doubled:                  {row['varon_band_12']} / not given / {row['varon']}")
+        for key, label in (
+            ("boxes_column", "ours, their band windows, column doubled"),
+            ("boxes_plume", "ours, their band windows, lowest 500 m"),
+            ("esa_column", "ours, ESA's response, column doubled"),
+            ("esa_plume", "ours, ESA's response, lowest 500 m"),
+        ):
+            if key in row:
+                lines.append(f"    {label + ':':41} {show(row[key])}")
+        if row["varon"] is None:
+            lines.append("    no published value to check against")
         else:
-            parts.append("no published value to check against")
-        if row["esa_response"] is not None:
-            parts.append(f"; ours with ESA's response {row['esa_response']}")
-        lines.append(" ".join(parts))
+            verdict = "within" if row["passed"] else "NOT within"
+            lines.append(f"    band 12 alone and the change with their band windows, column doubled: {verdict} {VARON_TOLERANCE:.0%} of theirs")
+            passed = passed and bool(row["passed"])
     lines.append("PASSED" if passed else "FAILED: the table must not be used")
     return lines, passed

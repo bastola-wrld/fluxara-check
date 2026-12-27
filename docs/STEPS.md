@@ -274,6 +274,19 @@ committed straight to main. From step 4 on every step has its own branch and pul
 * Part 1 (this commit): methane.py builds the table (D-061, D-062), checks it against Varon et
   al. 2021 (D-063) and keeps it out of git (D-064). The table is built on the owner's Mac with
   `uv run --with hitran-api fluxara-check methane-table`.
+* The first build (14 minutes) failed the check: with the extra methane in the lowest 500 m it
+  gave -0.0378 for Sentinel 2A and -0.0292 for 2B against Varon et al.'s -0.029 and -0.022.
+  Their values are for a doubled column, so the check now spreads the extra methane like the
+  background and compares their band 12 alone values too (D-065). The cross sections are kept,
+  so a new build takes about a minute.
+* The second build (12 minutes) passed. With their band windows and a doubled column, band 12
+  alone and the band 12 against band 11 change came out -0.0366 and -0.0312 on Sentinel 2A
+  (theirs -0.035 and -0.029) and -0.0293 and -0.0241 on 2B (theirs -0.027 and -0.022): ours
+  is 4 to 10 percent stronger, so amounts from the table may read up to about 10 percent low.
+  With the extra methane in the lowest 500 m, as the table has it, the change is -0.0384 on
+  2A, -0.0294 on 2B and -0.0326 on 2C with ESA's responses.
+* The angle reader was run on the three tile metadata files of December 2025: at the tile
+  centre it gave the files' own mean sun and view angles (58.153 and 9.990 degrees on 2A).
 * Part 2, after the table passes its check: the angles of each pass and the methane and
   kilograms of each dark patch in fetch runs and reports.
 
