@@ -959,7 +959,7 @@ def run_methane_table(paths, out_dir, out, clock=utc_now, hapi=None):
             print("HAPI is missing. Run this command with: uv run --with hitran-api fluxara-check methane-table ...", file=sys.stderr)
             return 2
     started = clock()
-    rows = methane.build(hapi, paths, out_dir, say=lambda line: print(line, file=out), clock=clock)
+    rows = methane.build(hapi, paths, out_dir, say=lambda line: print(line, file=out, flush=True), clock=clock)
     lines, passed = methane.check_lines(rows)
     for line in lines:
         print(line, file=out)

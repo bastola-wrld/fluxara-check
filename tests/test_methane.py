@@ -249,18 +249,65 @@ def test_varon_check_and_its_lines():
     rows = methane.varon_check(cross, responses())
     by_platform = {row["platform"]: row for row in rows}
     expected = grey_change(methane.air_mass(40.0, 0.0), 0.65)
-    assert by_platform["sentinel-2a"]["boxes"] == pytest.approx(expected, abs=1e-5)
-    assert by_platform["sentinel-2a"]["esa_response"] == pytest.approx(expected, abs=1e-5)
-    assert by_platform["sentinel-2b"]["esa_response"] is None
-    # a grey absorber makes both satellites the same, so they cannot both match Varon et al.
-    assert by_platform["sentinel-2a"]["passed"] is True
-    assert by_platform["sentinel-2b"]["passed"] is False
+    two_a = by_platform["sentinel-2a"]
+    for key in ("boxes_column", "boxes_plume", "esa_column", "esa_plume"):
+        assert two_a[key]["band_12"] == pytest.approx(expected, abs=1e-5)
+        assert two_a[key]["band_11"] == 0.0
+        assert two_a[key]["change"] == pytest.approx(expected, abs=1e-5)
+    assert "esa_column" not in by_platform["sentinel-2b"]
+    # a grey absorber makes band 12 alone and the change the same, so it cannot match Varon et al.
+    assert two_a["passed"] is False and by_platform["sentinel-2b"]["passed"] is False
     lines, passed = methane.check_lines(rows)
     assert passed is False and lines[-1].startswith("FAILED")
     assert any("NOT within" in line for line in lines)
-    lines, passed = methane.check_lines([by_platform["sentinel-2a"], {"platform": "sentinel-2c", "varon": None, "boxes": None, "esa_response": -0.02, "passed": None}])
+    assert any("theirs, column doubled:" in line and "-0.035 / not given / -0.029" in line for line in lines)
+    sea_c = {"platform": "sentinel-2c", "varon": None, "varon_band_12": None, "passed": None, "esa_column": two_a["esa_column"], "esa_plume": two_a["esa_plume"]}
+    lines, passed = methane.check_lines([sea_c])
     assert passed is True and lines[-1] == "PASSED"
-    assert "no published value" in lines[2]
+    assert any("no published value" in line for line in lines)
+
+
+def test_varon_check_passes_only_when_band_12_and_the_change_both_match(monkeypatch):
+    model_layers = methane.layers()
+    cross = flat_cross_sections(model_layers, {("CH4", "B12"): GREY})
+    grey = grey_change(methane.air_mass(40.0, 0.0), 0.65)
+    monkeypatch.setattr(methane, "VARON_RESULT", {"sentinel-2a": grey, "sentinel-2b": grey})
+    monkeypatch.setattr(methane, "VARON_BAND_12", {"sentinel-2a": grey * 1.1, "sentinel-2b": grey})
+    rows = {row["platform"]: row for row in methane.varon_check(cross, responses())}
+    assert rows["sentinel-2a"]["passed"] is True  # 10 percent off is within 15
+    monkeypatch.setattr(methane, "VARON_BAND_12", {"sentinel-2a": grey * 1.2, "sentinel-2b": grey})
+    rows = {row["platform"]: row for row in methane.varon_check(cross, responses())}
+    assert rows["sentinel-2a"]["passed"] is False and rows["sentinel-2b"]["passed"] is True
+
+
+def test_the_check_uses_the_doubled_column_not_the_plume(monkeypatch):
+    model_layers = methane.layers()
+    cross = flat_cross_sections(model_layers)
+    cross["CH4"]["B12"][:2] = GREY  # only the lowest 500 m absorbs, so a plume there absorbs more than a doubled column
+    rows = {row["platform"]: row for row in methane.varon_check(cross, responses())}
+    column, plume = rows["sentinel-2a"]["boxes_column"], rows["sentinel-2a"]["boxes_plume"]
+    assert plume["change"] < column["change"] < 0
+    monkeypatch.setattr(methane, "VARON_RESULT", {"sentinel-2a": column["change"], "sentinel-2b": -0.022})
+    monkeypatch.setattr(methane, "VARON_BAND_12", {"sentinel-2a": column["band_12"], "sentinel-2b": -0.027})
+    assert {row["platform"]: row for row in methane.varon_check(cross, responses())}["sentinel-2a"]["passed"] is True
+    monkeypatch.setattr(methane, "VARON_RESULT", {"sentinel-2a": plume["change"], "sentinel-2b": -0.022})
+    monkeypatch.setattr(methane, "VARON_BAND_12", {"sentinel-2a": plume["band_12"], "sentinel-2b": -0.027})
+    assert {row["platform"]: row for row in methane.varon_check(cross, responses())}["sentinel-2a"]["passed"] is False
+
+
+def test_a_doubled_column_spreads_the_methane_like_the_background():
+    model_layers = methane.layers()
+    columns = methane.gas_columns(model_layers)
+    cross = flat_cross_sections(model_layers)
+    cross["CH4"]["B12"][30] = GREY  # only a high layer absorbs
+    plume = methane.optical_depths(cross, model_layers, columns, 0.0, "plume")["B12"][1]
+    column = methane.optical_depths(cross, model_layers, columns, 0.0, "column")["B12"][1]
+    assert plume.max() == 0.0
+    assert column[0] == pytest.approx(GREY * PER_MOL * columns["CH4"][30] / columns["CH4"].sum())
+    above_1000 = methane.optical_depths(cross, model_layers, columns, 1000.0, "column")["B12"][1]
+    assert above_1000[0] == pytest.approx(GREY * PER_MOL * columns["CH4"][30] / columns["CH4"][4:].sum())
+    with pytest.raises(ValueError):
+        methane.optical_depths(cross, model_layers, columns, 0.0, "everywhere")
 
 
 class FakeHapi:
@@ -293,7 +340,8 @@ class FakeHapi:
 
 def test_lines_are_fetched_for_every_isotopologue_with_a_margin(tmp_path):
     hapi = FakeHapi()
-    counts = methane.fetch_lines(hapi, tmp_path)
+    counts = methane.fetch_lines(hapi, tmp_path / "methane" / "hitran")
+    assert (tmp_path / "methane" / "hitran").is_dir()  # HAPI itself makes only the last folder
     assert counts == {f"{gas}_{band}": 10 for gas in methane.GASES for band in methane.WINDOWS}
     fetched = {table: (ids, low, high) for table, ids, low, high in hapi.fetched}
     assert fetched["CH4_B12"] == ((32, 33), 4200.0, 4950.0)
@@ -319,6 +367,9 @@ def test_the_command_builds_saves_and_checks(tmp_path, monkeypatch):
         def write(self, text):
             printed.append(text)
 
+        def flush(self):
+            pass
+
     hapi = FakeHapi()
     code = cli.run_methane_table(files, out, Screen(), hapi=hapi)
     text = "".join(printed)
@@ -330,11 +381,25 @@ def test_the_command_builds_saves_and_checks(tmp_path, monkeypatch):
     record = (out / "methane_table.json").read_text()
     assert '"varon_check"' in record and '"sha256"' in record and "fake" in record
 
+    assert (out / "cross_sections.npz").exists()
+
     grey = grey_change(methane.air_mass(40.0, 0.0), 0.65)
     monkeypatch.setattr(methane, "VARON_RESULT", {"sentinel-2a": round(grey, 4), "sentinel-2b": round(grey, 4)})
+    monkeypatch.setattr(methane, "VARON_BAND_12", {"sentinel-2a": round(grey, 4), "sentinel-2b": round(grey, 4)})
     printed.clear()
-    assert cli.run_methane_table(files, out, Screen(), hapi=FakeHapi()) == 0
+    again = FakeHapi()
+    assert cli.run_methane_table(files, out, Screen(), hapi=again) == 0
     assert "PASSED" in "".join(printed)
+    assert again.calls == 0 and "Cross sections read from" in "".join(printed)  # kept from the first run
+
+    class MoreLines(FakeHapi):
+        def getColumn(self, table, column):
+            return [0] * 11
+
+    other = MoreLines()
+    printed.clear()
+    cli.run_methane_table(files, out, Screen(), hapi=other)
+    assert other.calls == 34 * 6  # other lines: worked out again
 
 
 def test_the_command_says_when_hapi_is_missing(tmp_path, monkeypatch, capsys):
