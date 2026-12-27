@@ -297,7 +297,7 @@ def test_help_names_every_command(capsys):
     with pytest.raises(SystemExit) as stopped:
         main(["--help"])
     assert stopped.value.code == 0
-    assert "{sites,emit,s2,fetch,report}" in capsys.readouterr().out
+    assert "{sites,emit,s2,fetch,report,methane-table}" in capsys.readouterr().out
 
 
 def test_a_busy_catalogue_is_asked_again_and_the_run_goes_on(tmp_path, capsys):
