@@ -254,6 +254,29 @@ committed straight to main. From step 4 on every step has its own branch and pul
   one file to open or send.
 * The limits were not changed for what the pictures show.
 
+## Step 14: from a darkening to methane
+
+* Branch: `step-14-methane-amount`
+* Why: an emission rate needs the kilograms of methane in a plume, and the comparison only
+  gives a fraction (band 12 darker by a few percent). Varon et al. 2021 turn the fraction into
+  methane with a radiative transfer model, and step 14 does the same.
+* A probe on 27 December 2026 read the product metadata of one image from each of Sentinel 2A,
+  2B and 2C, and found ESA's spectral response of bands 11 and 12 there, at 1 nm. Band 12 is
+  centred at 2202.4, 2185.7 and 2191.3 nm, which is why the satellites differ in how much
+  methane darkens them. The responses reach further than the band windows first asked for,
+  so the windows were widened (5900 to 6550 and 4250 to 4900 cm-1).
+* The same probe read the sun and view angles in the tile metadata, on a 5 km grid, with one
+  view grid per detector, empty outside the strip that detector sees. On the December 2025
+  passes over tile 12SVB the sun was 58 degrees from overhead.
+* It also fetched the lines of methane, water and carbon dioxide from HITRAN through HAPI
+  (12,620 and 32,834 methane lines in the two windows, 3 to 7 seconds each), and one cross
+  section over band 12 took 3.4 seconds.
+* Part 1 (this commit): methane.py builds the table (D-061, D-062), checks it against Varon et
+  al. 2021 (D-063) and keeps it out of git (D-064). The table is built on the owner's Mac with
+  `uv run --with hitran-api fluxara-check methane-table`.
+* Part 2, after the table passes its check: the angles of each pass and the methane and
+  kilograms of each dark patch in fetch runs and reports.
+
 ## How a step is done
 
 1. A probe on the owner's Mac asks the real service, and its answers are kept.

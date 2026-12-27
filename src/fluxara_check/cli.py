@@ -9,7 +9,7 @@ from xml.etree import ElementTree
 import rasterio
 import requests
 
-from fluxara_check import __version__, mbmp, pictures, report
+from fluxara_check import __version__, mbmp, methane, pictures, report
 from fluxara_check.cdse import Copernicus, FetchError, LoginError, Patient, read_env
 from fluxara_check.coverage import check_emit_record, check_emit_scenes, check_s2_images
 from fluxara_check.emit import (
@@ -946,6 +946,28 @@ def run_report(site_id, out_dir, out, clock=utc_now):
     print(f"Run record: {run_dir / 'run.json'}", file=out)
 
 
+def run_methane_table(paths, out_dir, out, clock=utc_now, hapi=None):
+    """
+    Build the methane table on this computer from HITRAN and ESA's band responses, check it
+    against Varon et al. 2021 and save it. Returns 0 when the check passed, 1 when it did not,
+    and 2 when HAPI is missing.
+    """
+    if hapi is None:
+        try:
+            import hapi
+        except ImportError:
+            print("HAPI is missing. Run this command with: uv run --with hitran-api fluxara-check methane-table ...", file=sys.stderr)
+            return 2
+    started = clock()
+    rows = methane.build(hapi, paths, out_dir, say=lambda line: print(line, file=out), clock=clock)
+    lines, passed = methane.check_lines(rows)
+    for line in lines:
+        print(line, file=out)
+    minutes = (clock() - started).total_seconds() / 60
+    print(f"Table saved in {pathlib.Path(out_dir) / 'methane_table.npz'} with its record methane_table.json ({minutes:.1f} min)", file=out)
+    return 0 if passed else 1
+
+
 def main(argv=None, http=None, clock=utc_now, sleep=time.sleep, env_path=".env"):
     """
     Run the command line. Returns 0 when all went well, 2 when the input is wrong and 1
@@ -992,6 +1014,15 @@ def main(argv=None, http=None, clock=utc_now, sleep=time.sleep, env_path=".env")
     one_page = commands.add_parser("report", help="write a one page report for one site from earlier emit and fetch runs")
     one_page.add_argument("site_id", help="the site, as written in the site list")
     one_page.add_argument("--out", default="data", help="folder that holds the runs (default data)")
+
+    table = commands.add_parser(
+        "methane-table", help="build the table that turns a darkening into methane, from HITRAN (needs hitran-api)"
+    )
+    table.add_argument(
+        "--product-metadata", nargs="+", required=True,
+        help="one product metadata file (MTD_MSIL1C.xml) for each satellite, for ESA's band responses",
+    )
+    table.add_argument("--out", default="data/methane", help="folder for the table and the HITRAN lines (default data/methane)")
     args = parser.parse_args(argv)
 
     try:
@@ -999,6 +1030,8 @@ def main(argv=None, http=None, clock=utc_now, sleep=time.sleep, env_path=".env")
             show_sites(args.path, sys.stdout)
         elif args.command == "report":
             run_report(args.site_id, args.out, sys.stdout, clock)
+        elif args.command == "methane-table":
+            return run_methane_table(args.product_metadata, args.out, sys.stdout, clock)
         else:
             session = http if http is not None else requests.Session()
             if args.command == "emit":
@@ -1017,6 +1050,9 @@ def main(argv=None, http=None, clock=utc_now, sleep=time.sleep, env_path=".env")
         print(f"{args.path} has {len(error.problems)} problem(s):", file=sys.stderr)
         for problem in error.problems:
             print(f"  {problem}", file=sys.stderr)
+        return 2
+    except methane.TableError as error:
+        print(f"Cannot build the methane table: {error}", file=sys.stderr)
         return 2
     except report.ReportError as error:
         print(f"Cannot write a report for {args.site_id}:", file=sys.stderr)
