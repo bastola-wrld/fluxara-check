@@ -290,6 +290,13 @@ committed straight to main. From step 4 on every step has its own branch and pul
 * Part 2: fetch keeps the sun and view angles at the site and the pixels of each dark patch,
   the site list may give the ground height (elevation_m), and the report gives under each dark
   patch the methane that would explain it, in kg (D-066), or why there is none.
+* Real data check on 28 December 2026, Ehrenberg on 19 October 2021 (the release metered at
+  7.36 t/h), Sentinel 2B with the sun 46.0 and the view 10.8 degrees from overhead: about 190 kg
+  in the 48 pixels of the patch, at most 1.21 mol/m2 in one pixel, at sea level as the site list
+  gives no height. The range written down before the run was 50 to 300 kg. By hand, the patch's
+  mean darkening of 2.9 percent and the table's slope give about 0.6 mol/m2 a pixel, as the
+  report does. With the metered rate this mass would mean an effective wind of about 1.5 m/s;
+  whether that holds is for step 17, with the wind measured on site.
 
 ## How a step is done
 
