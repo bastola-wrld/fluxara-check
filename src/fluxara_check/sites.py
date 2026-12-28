@@ -6,6 +6,10 @@ from dataclasses import dataclass
 from datetime import date
 
 REQUIRED_COLUMNS = ("site_id", "latitude", "longitude", "start", "end")
+# A column the list may have: the ground height of the site in m above sea level, used to turn a
+# darkening into methane (D-066). Left out or empty, sea level is used and the report says so.
+OPTIONAL_COLUMNS = ("elevation_m",)
+LOWEST_M, HIGHEST_M = -500.0, 9000.0
 NUMBER_PATTERN = re.compile(r"[+-]?\d+(\.\d+)?")
 DAY_PATTERN = re.compile(r"\d{4}-\d{2}-\d{2}")
 
@@ -27,6 +31,7 @@ class Site:
     longitude: float
     start: date
     end: date
+    elevation_m: float | None = None
 
     @property
     def days(self):
@@ -100,9 +105,16 @@ def check_row(values, line, line_of_id):
     if start and end and start > end:
         problems.append(f"start {start} is after end {end}")
 
+    elevation = values.get("elevation_m") or ""
+    elevation_m = None
+    if elevation:
+        elevation_m = float(elevation) if NUMBER_PATTERN.fullmatch(elevation) else None
+        if elevation_m is None or not LOWEST_M <= elevation_m <= HIGHEST_M:
+            problems.append(f"elevation_m '{elevation}' must be empty or a number of m from {LOWEST_M:g} to {HIGHEST_M:g}")
+
     if problems:
         return None, [f"Line {line}: {text}" for text in problems]
-    return Site(site_id, latitude, longitude, start, end), []
+    return Site(site_id, latitude, longitude, start, end, elevation_m), []
 
 
 def read_sites(path):
@@ -125,6 +137,7 @@ def read_sites(path):
             values = {name: (row.get(name) or "").strip() for name in REQUIRED_COLUMNS}
             if not any(values.values()):
                 continue  # spreadsheets often leave empty rows at the end
+            values.update({name: (row.get(name) or "").strip() for name in OPTIONAL_COLUMNS if name in columns})
             site, row_problems = check_row(values, reader.line_num, line_of_id)
             if site is not None:
                 sites.append(site)

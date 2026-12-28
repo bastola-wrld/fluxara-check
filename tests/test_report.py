@@ -5,6 +5,7 @@ run 20261223T192834Z, as read by the step 8 probe.
 """
 import copy
 import json
+import math
 import warnings
 from datetime import UTC, datetime
 
@@ -12,8 +13,8 @@ import numpy
 import pytest
 import rasterio
 
-from fluxara_check import report
-from fluxara_check.cli import SQUARE_COLUMNS, main, make_pictures
+from fluxara_check import methane, report
+from fluxara_check.cli import SQUARE_COLUMNS, main, make_amounts, make_pictures
 from fluxara_check.tables import file_sha256, write_table
 
 SITE_ID = "demo-whole"
@@ -634,3 +635,143 @@ def test_the_page_is_the_report_in_html_with_its_pictures_inside():
     assert "<p>Last words.</p>" in page
     assert page.count("<ul>") == page.count("</ul>") == 1
     assert page.endswith("</body></html>\n")
+
+
+# Methane under a dark patch (step 14, D-066)
+
+GREY = 3.0e-22  # cm2 per molecule: a made up absorber whose answer is exact
+
+
+def grey_table(platform="sentinel-2c"):
+    """A methane table for one satellite from a grey absorber in band 12, so that the amount is known."""
+    model_layers = methane.layers()
+    cross = {}
+    for gas in methane.GASES:
+        cross[gas] = {}
+        for band in methane.WINDOWS:
+            value = GREY if (gas, band) == ("CH4", "B12") else 0.0
+            cross[gas][band] = numpy.full((len(model_layers), methane.wavenumbers(band).size), value)
+    bands = {"B11": (numpy.arange(1539.0, 1683.0), numpy.ones(144)), "B12": (numpy.arange(2078.0, 2321.0), numpy.ones(243))}
+    return methane.build_table(cross, {platform: bands}, heights=(0.0, 250.0, 500.0), air_masses=(2.0, 2.5, 3.0, 3.5))
+
+
+def grey_amount(change, amf):
+    return -math.log(1 + change) / (amf * GREY * methane.AVOGADRO * 1e-4)
+
+
+def patch_on_disk(runs, settings=None, elevation=None, **changes):
+    """The dark patch of 22 September 2025 with its squares, its patch mask and its angles on disk."""
+    site = dict(EMIT_SITE, elevation_m=elevation)
+    make_emit(runs, "20261223T193628Z", plumes=(), site=site)
+    row = copy.deepcopy(SQUARES[0])
+    row.update({"sensed_at": "2025-09-22T17:21:31.025000+00:00", "product_id": "S2C_EARLIER_T13SGR",
+                "comparison": "dark patch near the site", "patch_pixels": "120", "patch_distance_m": "0",
+                "patch_strength": "-0.05", "b12_file": "site_0001/earlier_B12.tif",
+                "mbmp_file": "site_0001/earlier_MBMP.tif", "patch_file": "site_0001/earlier_PATCH.tif",
+                "sun_zenith": "60.0", "view_zenith": "0.0"})
+    row.update(changes)
+    fetch_dir = make_fetch(runs, "20261223T192834Z", rows=[row], settings=settings or dict(FETCH_SETTINGS, angles_and_patch_kept=True))
+    square_files(fetch_dir, row, dark=True)
+    mask = numpy.zeros((200, 200), dtype="uint8")
+    mask[80:100, 98:104] = 1
+    with rasterio.open(fetch_dir / "squares" / "site_0001" / "earlier_PATCH.tif", "w", driver="GTiff", width=200,
+                       height=200, count=1, dtype="uint8", crs="EPSG:32613",
+                       transform=rasterio.transform.from_origin(600000, 3570000, 20, 20)) as square:
+        square.write(mask, 1)
+    return fetch_dir
+
+
+def test_kg_are_shown_to_two_figures():
+    assert [report.kg_text(kg) for kg in (287.0, 1234.0, 4.56, 0.0123, 99.6, 0.0)] == ["290", "1,200", "4.6", "0.012", "100", "0"]
+
+
+def test_the_amount_line_says_what_it_is_and_what_it_is_not():
+    facts = {"kg": 287.4, "pixels": 120, "outside_pixels": 0, "peak_mol_m2": 0.412, "sun_zenith": 58.15,
+             "view_zenith": 9.99, "air_mass": 2.91, "platform": "sentinel-2a"}
+    line = report.amount_text(facts, None, height_given=True)
+    assert line == (
+        "  * Methane that would explain this darkening, if it is methane: about 290 kg in the 120 pixels of the patch,"
+        " at most 0.41 mol/m2 in one pixel. Worked out for sentinel-2a with the sun 58.1 and the view 10.0 degrees from"
+        " overhead. It is the gas in the air at the moment of the pass, not a rate, and it may read up to about 10 percent low."
+    )
+    assert "(the site list gives no ground height, so sea level is used)" in report.amount_text(facts, None, False)
+    assert report.amount_text(dict(facts, outside_pixels=3), None, True).endswith(" 3 pixels darker than the table reaches are left out.")
+    assert report.amount_text(None, "no methane table at data/methane", True) == "  * No amount of methane: no methane table at data/methane."
+
+
+def test_the_amount_is_the_table_summed_over_the_patch(tmp_path):
+    runs = tmp_path / "runs"
+    fetch_dir = patch_on_disk(runs)
+    found = make_amounts((fetch_dir, json.loads((fetch_dir / "run.json").read_text())), SITE_ID, 250.0, grey_table(), None)
+    facts, problem = found["S2C_EARLIER_T13SGR"]
+    assert problem is None
+    expected = grey_amount(-0.05, 3.0)  # sun 60 degrees, view straight down: air mass factor 3
+    assert facts["peak_mol_m2"] == pytest.approx(expected, rel=0.01)
+    assert facts["kg"] == pytest.approx(120 * expected * 400 * 0.01604, rel=0.01)
+    assert (facts["pixels"], facts["outside_pixels"], facts["air_mass"]) == (120, 0, pytest.approx(3.0))
+
+
+@pytest.mark.parametrize(("settings", "changes", "table", "reason"), [
+    (None, {}, None, "no methane table here"),
+    (FETCH_SETTINGS, {}, "grey", "the fetch run was made by code older than step 14, which kept no angles or patch mask"),
+    (None, {"patch_file": ""}, "grey", "the fetch run kept no mask of the patch"),
+    (None, {"sun_zenith": "", "angle_problem": "the point is outside the tile's angle grid"}, "grey",
+     "the fetch run kept no sun and view angles (the point is outside the tile's angle grid)"),
+    (None, {"sun_zenith": "80.0"}, "grey", "no pixel of the patch is inside the table (air mass factor 6.76, ground 250 m, or darker than 10 mol/m2)"),
+    (None, {"platform": "sentinel-2b"}, "grey", "the methane table has no sentinel-2b"),
+])
+def test_why_a_patch_has_no_amount_is_said(tmp_path, settings, changes, table, reason):
+    runs = tmp_path / "runs"
+    fetch_dir = patch_on_disk(runs, settings=settings, **changes)
+    record = json.loads((fetch_dir / "run.json").read_text())
+    found = make_amounts((fetch_dir, record), SITE_ID, 250.0, grey_table() if table else None, "no methane table here")
+    assert found == {"S2C_EARLIER_T13SGR": (None, reason)}
+
+
+def test_the_report_command_gives_the_methane_of_a_dark_patch(tmp_path, capsys):
+    runs = tmp_path / "data" / "runs"
+    patch_on_disk(runs, elevation=250.0)
+    methane.save_table(tmp_path / "data" / "methane", grey_table(), {"note": "test"})
+    assert main(["report", SITE_ID, "--out", str(tmp_path / "data")], clock=lambda: MADE) == 0
+    run_dir = runs / "20261223T200000Z"
+    text = (run_dir / "report.md").read_text(encoding="utf-8")
+    kg = report.kg_text(120 * grey_amount(-0.05, 3.0) * 400 * 0.01604)
+    assert f"  * Methane that would explain this darkening, if it is methane: about {kg} kg in the 120 pixels of the patch," in text
+    assert "so sea level is used" not in text  # the site list gave 250 m
+    assert "* Amounts of methane from a table built after Varon et al. 2021" in text
+    assert "* No rate. An amount of methane is given only under a dark patch" in text
+    for word in ("leak", "prove", "first", "emitter", "culprit", "violat", "operator", "polluter", "guilty"):
+        assert word not in text.lower()
+    record = json.loads((run_dir / "run.json").read_text())
+    assert record["methane_table"]["sha256"] == file_sha256(tmp_path / "data" / "methane" / "methane_table.npz")
+    assert "Methane:    worked out for 1 of 1 dark patch" in capsys.readouterr().out
+
+
+def test_without_a_table_the_report_says_so_and_goes_on(tmp_path):
+    runs = tmp_path / "data" / "runs"
+    patch_on_disk(runs)
+    assert main(["report", SITE_ID, "--out", str(tmp_path / "data")], clock=lambda: MADE) == 0
+    text = (runs / "20261223T200000Z" / "report.md").read_text(encoding="utf-8")
+    assert "  * No amount of methane: no methane table at " in text
+    assert "Amounts of methane from a table" not in text
+    assert json.loads((runs / "20261223T200000Z" / "run.json").read_text())["methane_table"] is None
+
+
+def test_the_ground_height_is_used_for_the_table(tmp_path):
+    runs = tmp_path / "runs"
+    fetch_dir = patch_on_disk(runs)
+    record = json.loads((fetch_dir / "run.json").read_text())
+    found = make_amounts((fetch_dir, record), SITE_ID, 2000.0, grey_table(), None)  # the made up table stops at 500 m
+    assert found["S2C_EARLIER_T13SGR"][1].startswith("no pixel of the patch is inside the table (air mass factor 3.00, ground 2000 m")
+
+
+@pytest.mark.parametrize(("elevation", "said"), [
+    (None, "degrees from overhead (the site list gives no ground height, so sea level is used)."),
+    (2000.0, "  * No amount of methane: no pixel of the patch is inside the table (air mass factor 3.00, ground 2000 m"),
+])
+def test_the_report_takes_the_ground_height_from_the_site_list(tmp_path, elevation, said):
+    runs = tmp_path / "data" / "runs"
+    patch_on_disk(runs, elevation=elevation)
+    methane.save_table(tmp_path / "data" / "methane", grey_table(), {"note": "test"})
+    assert main(["report", SITE_ID, "--out", str(tmp_path / "data")], clock=lambda: MADE) == 0
+    assert said in (runs / "20261223T200000Z" / "report.md").read_text(encoding="utf-8")

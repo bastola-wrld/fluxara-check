@@ -79,6 +79,8 @@ def cut_square(data, latitude, longitude, out_path, half=HALF_PIXELS):
     return {
         "row": int(row),
         "col": int(col),
+        "x": float(xs[0]),
+        "y": float(ys[0]),
         "pixel_m": float(pixel_m),
         "outside_pixels": int(values.size - inside_pixels),
         "zero_pixels": int((values == 0).sum()),
