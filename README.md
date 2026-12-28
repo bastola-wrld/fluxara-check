@@ -188,6 +188,7 @@ A CSV file with one line for each site. Save it as CSV UTF-8.
 | `longitude` | Degrees east. West is negative | `-102.0` |
 | `start` | First day of the period, written YYYY-MM-DD | `2026-07-01` |
 | `end` | Last day of the period, written YYYY-MM-DD | `2026-09-30` |
+| `elevation_m` | Optional. Ground height of the site in m above sea level, for the methane of a dark patch. Empty or left out means sea level | `812` |
 
 Other columns are ignored. If the list has mistakes, the command names every one of them
 with its line number and stops.
@@ -207,6 +208,7 @@ with its line number and stops.
 | `src/fluxara_check/mbmp.py` | Compares a square with an earlier pass: dark patch near the site or not, and hot spots |
 | `src/fluxara_check/report.py` | Chooses the runs for a site and writes its one page report |
 | `src/fluxara_check/pictures.py` | Draws a compared square as a picture for the report |
+| `src/fluxara_check/methane.py` | Builds the table that turns a darkening into methane, reads a tile's angles, and looks up amounts |
 | `src/fluxara_check/geometry.py` | Search box around a site, distance from a site to an outline |
 | `src/fluxara_check/tables.py` | Writes sorted tables and their hashes |
 | `src/fluxara_check/runs.py` | Run folders and run records |

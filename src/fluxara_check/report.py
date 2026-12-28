@@ -10,6 +10,7 @@ import base64
 import csv
 import html
 import json
+import math
 import pathlib
 import re
 from datetime import date, datetime, timedelta
@@ -291,10 +292,36 @@ def emit_part(run_dir, record, site_id):
     return lines, plumes, looks
 
 
-def fetch_part(run_dir, record, site_id, plumes=(), looks=(), pictures=None):
+def kg_text(kg):
+    """A mass in kg to two figures, so that it does not look more exact than it is."""
+    if kg <= 0:
+        return "0"
+    digits = 1 - math.floor(math.log10(kg))
+    return f"{round(kg, digits):,.{max(digits, 0)}f}"
+
+
+def amount_text(facts, problem, height_given):
+    """The line under a dark patch about the methane that would explain it, or why there is none."""
+    if facts is None:
+        return f"  * No amount of methane: {problem}."
+    ground = "" if height_given else " (the site list gives no ground height, so sea level is used)"
+    text = (
+        f"  * Methane that would explain this darkening, if it is methane: about {kg_text(facts['kg'])} kg in the"
+        f" {count_text(facts['pixels'], 'pixel')} of the patch, at most {facts['peak_mol_m2']:.2f} mol/m2 in one pixel."
+        f" Worked out for {facts['platform']} with the sun {facts['sun_zenith']:.1f} and the view"
+        f" {facts['view_zenith']:.1f} degrees from overhead{ground}. It is the gas in the air at the moment of the"
+        " pass, not a rate, and it may read up to about 10 percent low."
+    )
+    if facts["outside_pixels"]:
+        text += f" {count_text(facts['outside_pixels'], 'pixel')} darker than the table reaches are left out."
+    return text
+
+
+def fetch_part(run_dir, record, site_id, plumes=(), looks=(), pictures=None, amounts=None, height_given=False):
     site = site_record(record, site_id)
     squares = site_squares(run_dir, record, site_id)
     pictures = pictures or {}
+    amounts = amounts or {}
     search = site["image_search"]
     lines = ["## Sentinel 2", ""]
     lines.append(
@@ -332,6 +359,8 @@ def fetch_part(run_dir, record, site_id, plumes=(), looks=(), pictures=None):
             text += f" ({row['compare_problem']})"
         lines.append(text)
         if row["comparison"] == COMPARED[0]:
+            if row["product_id"] in amounts:
+                lines.append(amount_text(*amounts[row["product_id"]], height_given))
             lines.append(check_text(row, squares, plumes, looks))
         if row["moved_patch_pixels"] and int(row["moved_patch_pixels"]):
             lines.append(
@@ -370,7 +399,7 @@ def fetch_part(run_dir, record, site_id, plumes=(), looks=(), pictures=None):
     return lines, squares
 
 
-def build_report(site_id, emit, fetch, made_at, code, skipped, pictures=None):
+def build_report(site_id, emit, fetch, made_at, code, skipped, pictures=None, amounts=None):
     emit_dir, emit_record = emit
     fetch_dir, fetch_record = fetch
     site = site_record(emit_record, site_id)
@@ -385,14 +414,17 @@ def build_report(site_id, emit, fetch, made_at, code, skipped, pictures=None):
     lines.append(f"* Period: {first_day} to {last_day} ({count_text((last_day - first_day).days + 1, 'day')})")
     lines.append("")
     emit_lines, plumes, looks = emit_part(emit_dir, emit_record, site_id)
-    fetch_lines, squares = fetch_part(fetch_dir, fetch_record, site_id, plumes, looks, pictures)
+    amounts = amounts or {}
+    height_given = site.get("elevation_m") is not None
+    fetch_lines, squares = fetch_part(fetch_dir, fetch_record, site_id, plumes, looks, pictures, amounts, height_given)
     lines += emit_lines + [""] + fetch_lines
     place = lines.index("## The site")
     lines[place:place] = summary_part(squares, plumes, looks) + [""]
     settings = fetch_record["fetch"]
     lines += ["", "## What this report does not show", ""]
     lines += [
-        "* No amount of gas and no rate. Nothing here measures how much was there.",
+        "* No rate. An amount of methane is given only under a dark patch, as the gas that would make",
+        "  that darkening at the moment of the pass. Tonnes per hour need the wind, which is not used yet.",
         "* No source. The report names no company and no piece of equipment.",
         (
             f"* No small plume: a dark patch needs {settings['smallest_patch_pixels']} or more pixels of 20 m,"
@@ -432,6 +464,11 @@ def build_report(site_id, emit, fetch, made_at, code, skipped, pictures=None):
     )
     lines.append(f"* NASA EMIT L2B Estimated Methane Plume Complexes 60 m V002, {EMIT_DOI}, from NASA's LP DAAC.")
     lines.append(f"* Comparison after Varon et al. 2021, Atmos. Meas. Tech. 14, 2771-2785, {VARON_DOI}.")
+    if any(facts for facts, _ in amounts.values()):
+        lines.append(
+            f"* Amounts of methane from a table built after Varon et al. 2021 ({VARON_DOI}) with HITRAN lines"
+            " read through HAPI (Kochanov et al. 2016, doi:10.1016/j.jqsrt.2016.03.005)."
+        )
     if years:
         lines.append(f"* Contains modified Copernicus Sentinel data {', '.join(years)}.")
     lines.append("* Neither the European Union nor NASA has reviewed or endorsed this report.")

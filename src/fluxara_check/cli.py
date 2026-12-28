@@ -6,6 +6,7 @@ import time
 from datetime import UTC, datetime
 from xml.etree import ElementTree
 
+import numpy
 import rasterio
 import requests
 
@@ -151,6 +152,9 @@ SQUARE_COLUMNS = [
     "product_id",
     "cloudy_pixels_pct",
     "degraded_data_pct",
+    "sun_zenith",
+    "view_zenith",
+    "angle_problem",
     "site_row",
     "site_col",
     "b11_file",
@@ -194,6 +198,7 @@ SQUARE_COLUMNS = [
     "hot_pixels_reference",
     "hot_nearest_m",
     "mbmp_file",
+    "patch_file",
     "compare_problem",
 ]
 JUDGED = ("l2a_product_id", "scl_file", "verdict", "clear_pct", "cloud_pct", "water_pct", "other_pct", "no_data_pixels", "judge_problem")
@@ -340,6 +345,7 @@ def run_emit(path, radius_km, out_dir, http, out, clock=utc_now):
             "site_id": site.site_id,
             "latitude": site.latitude,
             "longitude": site.longitude,
+            "elevation_m": site.elevation_m,
             "start": str(site.start),
             "end": str(site.end),
             "plume_list": as_record(list_check, site),
@@ -588,7 +594,8 @@ def fetch_one(copernicus, site, image, square_dir):
         row["problem"] = "the catalogue gives no https address for every file"
         return row
     try:
-        facts = read_tile_metadata(copernicus.get(files["metadata"]))
+        metadata = copernicus.get(files["metadata"])
+        facts = read_tile_metadata(metadata)
         row.update({key: facts[key] for key in ("seen_at", "cloudy_pixels_pct", "degraded_data_pct")})
         for band in ("B11", "B12"):
             name = f"{image['product_id']}_{band}.tif"
@@ -598,6 +605,11 @@ def fetch_one(copernicus, site, image, square_dir):
             row[f"{key}_sha256"] = square["sha256"]
             row[f"{key}_zero_pixels"] = square["zero_pixels"]
             row["site_row"], row["site_col"] = square["row"], square["col"]
+        try:
+            sun, view = methane.read_angles(metadata, square["x"], square["y"])
+            row["sun_zenith"], row["view_zenith"] = round(sun, 3), round(view, 3)
+        except methane.TableError as error:
+            row["angle_problem"] = str(error)[:300]
     except CAN_FAIL as error:
         row["problem"] = f"{type(error).__name__}: {error}"[:300]
     return row
@@ -690,6 +702,7 @@ def compare_one(http, copernicus, site, image, row, images, known, square_dir, r
         row["compare_problem"] = f"{type(error).__name__}: {error}"[:300]
         return
     picture = facts.pop("picture")
+    mask = facts.pop("patch_mask")
     row.update(facts)
     if row["noise"] is not None:
         name = f"{image['product_id']}_MBMP.tif"
@@ -698,6 +711,13 @@ def compare_one(http, copernicus, site, image, row, images, known, square_dir, r
         with rasterio.open(square_dir / name, "w", **profile) as square:
             square.write(picture.astype("float32"), 1)
         row["mbmp_file"] = f"{square_dir.name}/{name}"
+    if mask is not None:
+        # the pixels of the dark patch near the site, 1 inside and 0 outside, for its methane (D-066)
+        name = f"{image['product_id']}_PATCH.tif"
+        profile.update(dtype="uint8", nodata=None)
+        with rasterio.open(square_dir / name, "w", **profile) as square:
+            square.write(mask.astype("uint8"), 1)
+        row["patch_file"] = f"{square_dir.name}/{name}"
 
 
 def against_text(days):
@@ -839,6 +859,7 @@ def run_fetch(path, newest, limit, out_dir, http, out, clock=utc_now, sleep=time
             "cloud_classes": list(mbmp.CLOUDY),
             "cloud_gap_pixels": mbmp.CLOUD_GAP,
             "cloudy_references_passed_over": True,
+            "angles_and_patch_kept": True,
             "smallest_patch_pixels": mbmp.SMALLEST_PATCH,
             "near_m": mbmp.NEAR_M,
             "fewest_kept": mbmp.FEWEST_KEPT,
@@ -902,6 +923,62 @@ def make_pictures(fetch, site_id):
     return found, drawn
 
 
+def patch_amount(fetch_dir, row, height_m, table):
+    """
+    The methane that would explain a dark patch: the table's amount in each patch pixel, for the
+    pass's satellite, its sun and view angles at the site and the ground height, added up in kg
+    (D-066). Returns the facts, or raises ValueError with why there are none.
+    """
+    if not row["patch_file"]:
+        raise ValueError("the fetch run kept no mask of the patch")
+    if not (row["sun_zenith"] and row["view_zenith"]):
+        raise ValueError(f"the fetch run kept no sun and view angles ({row['angle_problem'] or 'no reason given'})")
+    sun, view = float(row["sun_zenith"]), float(row["view_zenith"])
+    amf = methane.air_mass(sun, view)
+    comparison = pictures.read_band(fetch_dir / "squares" / row["mbmp_file"])
+    mask = pictures.read_band(fetch_dir / "squares" / row["patch_file"]) > 0
+    if not mask.any():
+        raise ValueError("the mask of the patch is empty")
+    amounts = methane.methane_amount(comparison[mask], row["platform"], height_m, amf, table)
+    outside = int(numpy.isnan(amounts).sum())
+    if outside == amounts.size:
+        raise ValueError(
+            f"no pixel of the patch is inside the table (air mass factor {amf:.2f}, ground {height_m:g} m,"
+            " or darker than 10 mol/m2)"
+        )
+    return {
+        "kg": float(numpy.nansum(methane.pixel_kg(amounts))),
+        "pixels": int(amounts.size),
+        "outside_pixels": outside,
+        "peak_mol_m2": float(numpy.nanmax(amounts)),
+        "sun_zenith": sun,
+        "view_zenith": view,
+        "air_mass": amf,
+        "platform": row["platform"],
+    }
+
+
+def make_amounts(fetch, site_id, height_m, table, table_problem):
+    """
+    For each pass with a dark patch, the methane that would explain it, or why there is none.
+    Returns, by product id, (facts, None) or (None, the reason).
+    """
+    fetch_dir, record = fetch
+    found = {}
+    rows = [row for row in report.compared_rows(report.site_squares(fetch_dir, record, site_id)) if row["comparison"] == report.COMPARED[0]]
+    for row in rows:
+        if table is None:
+            found[row["product_id"]] = (None, table_problem)
+        elif not (record.get("fetch") or {}).get("angles_and_patch_kept"):
+            found[row["product_id"]] = (None, "the fetch run was made by code older than step 14, which kept no angles or patch mask")
+        else:
+            try:
+                found[row["product_id"]] = (patch_amount(fetch_dir, row, height_m, table), None)
+            except (methane.TableError, rasterio.errors.RasterioError, ValueError) as error:
+                found[row["product_id"]] = (None, str(error)[:300])
+    return found
+
+
 def run_report(site_id, out_dir, out, clock=utc_now):
     """
     Write report.md for one site in a new run folder, from the newest usable emit and fetch
@@ -911,7 +988,14 @@ def run_report(site_id, out_dir, out, clock=utc_now):
     emit, fetch, skipped = report.choose_runs(pathlib.Path(out_dir) / "runs", site_id)
     code = code_version()
     found, drawn = make_pictures(fetch, site_id)
-    text = report.build_report(site_id, emit, fetch, started, code, skipped, found)
+    table_dir = pathlib.Path(out_dir) / "methane"
+    try:
+        table, table_problem = methane.load_table(table_dir), None
+    except methane.TableError as error:
+        table, table_problem = None, str(error)
+    height_m = report.site_record(emit[1], site_id).get("elevation_m")
+    amounts = make_amounts(fetch, site_id, height_m if height_m is not None else 0.0, table, table_problem)
+    text = report.build_report(site_id, emit, fetch, started, code, skipped, found, amounts)
     run_dir = start_run(out_dir, started)
     path = run_dir / "report.md"
     path.write_text(text, encoding="utf-8")
@@ -937,9 +1021,16 @@ def run_report(site_id, out_dir, out, clock=utc_now):
         "report": {"file": "report.md", "sha256": file_sha256(path)},
         "page": {"file": "report.html", "sha256": file_sha256(page)},
         "pictures": [{"file": name, "sha256": file_sha256(run_dir / name)} for name in sorted(drawn)],
+        "methane_table": (
+            {"file": str(table_dir / "methane_table.npz"), "sha256": file_sha256(table_dir / "methane_table.npz")}
+            if table is not None else None
+        ),
     })
     print(f"Report:     {path}", file=out)
     print(f"Page:       {page} ({count_text(len(drawn), 'picture')})", file=out)
+    worked = sum(1 for facts, _ in amounts.values() if facts)
+    if amounts:
+        print(f"Methane:    worked out for {worked} of {count_text(len(amounts), 'dark patch', 'dark patches')}", file=out)
     print(f"Made from:  emit run {emit[0].name} and fetch run {fetch[0].name}", file=out)
     for name, command, why in skipped:
         print(f"Passed over {command} run {name}: {why}", file=out)

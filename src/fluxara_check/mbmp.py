@@ -141,7 +141,8 @@ def compare(target, references, site_row, site_col):
     Compare a pass with one or more earlier passes of the same tile and orbit. Each is a dict
     with the squares b11, b12 and scl, of the same size and map grid; references is one such
     dict or a list of them. site_row and site_col give the site's pixel in the square. Returns
-    the facts, and the MBMP picture under "picture".
+    the facts, the MBMP picture under "picture", and the pixels of the dark patch near the site
+    under "patch_mask" (None when there is none).
     """
     if isinstance(references, dict):
         references = [references]
@@ -183,6 +184,7 @@ def compare(target, references, site_row, site_col):
         "moved_patch_pixels": None,
         "compare_problem": None,
         "picture": numpy.full(t11.shape, numpy.nan),
+        "patch_mask": None,
     }
     hot = list(zip(*numpy.nonzero(hot_t | hot_r), strict=True))
     if hot:
@@ -223,7 +225,10 @@ def compare(target, references, site_row, site_col):
         return facts
     biggest = max(near, key=lambda group: (len(group), -nearest_m(group, site_row, site_col)))
     values = numpy.array([picture[row, col] for row, col in biggest])
+    mask = numpy.zeros(t11.shape, dtype=bool)
+    mask[tuple(numpy.array(biggest).T)] = True
     facts.update({
+        "patch_mask": mask,
         "comparison": "dark patch near the site",
         "patch_pixels": len(biggest),
         "patch_strength": round(float(values.mean()), 4),

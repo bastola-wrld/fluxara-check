@@ -57,6 +57,26 @@ def test_ignores_extra_columns_and_empty_rows(tmp_path):
     assert sites[0].latitude == 32.0
 
 
+def test_reads_the_ground_height_when_given(tmp_path):
+    text = (
+        "site_id,latitude,longitude,start,end,elevation_m\n"
+        "a,32.0,-102.0,2026-07-01,2026-09-30,812.5\n"
+        "b,-26.2,28.0,2025-01-01,2025-03-31,\n"
+    )
+    first, second = read_sites(save(tmp_path, text))
+    assert first.elevation_m == 812.5 and second.elevation_m is None
+    assert read_sites(save(tmp_path, GOOD))[0].elevation_m is None  # no column: none
+
+
+def test_a_wrong_ground_height_is_named(tmp_path):
+    text = "site_id,latitude,longitude,start,end,elevation_m\na,32,-102,2026-07-01,2026-09-30,high\nb,32,-102,2026-07-01,2026-09-30,9500\n"
+    found = problems_in(tmp_path, text)
+    assert found == [
+        "Line 2: elevation_m 'high' must be empty or a number of m from -500 to 9000",
+        "Line 3: elevation_m '9500' must be empty or a number of m from -500 to 9000",
+    ]
+
+
 # A list with problems
 
 def test_missing_columns_are_named(tmp_path):

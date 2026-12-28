@@ -239,6 +239,7 @@ def test_one_earlier_pass_as_a_dict_or_a_list_gives_the_same_facts():
     alone = mbmp.compare(target, ground(2), SITE, SITE)
     listed = mbmp.compare(target, [ground(2)], SITE, SITE)
     assert alone.pop("picture").tolist() == listed.pop("picture").tolist()
+    assert alone.pop("patch_mask").tolist() == listed.pop("patch_mask").tolist()
     assert alone == listed
     assert alone["references"] == 1
 

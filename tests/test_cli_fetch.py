@@ -242,6 +242,7 @@ def test_fetch_writes_a_run_record_without_any_secret(tmp_path, band, clear):
         "cloud_classes": [3, 8, 9, 10],
         "cloud_gap_pixels": 5,
         "cloudy_references_passed_over": True,
+        "angles_and_patch_kept": True,
         "smallest_patch_pixels": 30,
         "near_m": 500.0,
         "fewest_kept": 0.5,
@@ -399,6 +400,39 @@ def test_a_darker_band_12_at_the_site_is_a_dark_patch(tmp_path, clear, capsys):
     assert (row["comparison"], row["patch_distance_m"]) == ("dark patch near the site", "0")
     assert int(row["bright_patch_pixels"]) < int(row["patch_pixels"])
     assert float(row["patch_lowest"]) <= float(row["patch_strength"])
+    # the patch is kept as a mask for its methane (D-066)
+    assert row["patch_file"] == f"site_0001/{row['product_id']}_PATCH.tif"
+    with rasterio.open(run_dir / "squares" / row["patch_file"]) as mask:
+        kept = mask.read(1)
+    assert kept.sum() == int(row["patch_pixels"]) and kept[100, 100] == 1 and kept[10, 10] == 0  # the site is at 100, 100
+    # the short test metadata has no angle grids, which is said, not hidden
+    assert row["sun_zenith"] == "" and "lacks the corner, the sun angles" in row["angle_problem"]
+
+
+def angle_grids(sun_at, view_at):
+    """Sun and band 12 view grids of 23 by 23 points at 5 km, as a tile metadata file has, made up."""
+    def grid(value):
+        rows = "".join(
+            "<VALUES>" + " ".join(f"{value(row, col):.3f}" for col in range(23)) + "</VALUES>" for row in range(23)
+        )
+        return f"<Zenith><COL_STEP unit=\"m\">5000</COL_STEP><ROW_STEP unit=\"m\">5000</ROW_STEP><Values_List>{rows}</Values_List></Zenith>"
+    return (
+        f"<Tile_Angles><Sun_Angles_Grid>{grid(sun_at)}</Sun_Angles_Grid>"
+        f'<Viewing_Incidence_Angles_Grids bandId="12" detectorId="3">{grid(view_at)}</Viewing_Incidence_Angles_Grids>'
+        "</Tile_Angles>"
+    ).encode()
+
+
+def test_fetch_keeps_the_sun_and_view_angles_at_the_site(tmp_path, band, clear):
+    service = Copernicus(band, clear)
+    grids = angle_grids(lambda row, col: 50 + row + col / 100, lambda row, col: 2 + col / 10)
+    service.metadata = service.metadata.replace(b"</n1:Geometric_Info>", grids + b"</n1:Geometric_Info>")
+    code, run_dir = run_fetch(tmp_path / "run", service, "--newest")
+    assert code == 0
+    row = squares_of(run_dir)[("2026-12-23", "32SKA")]
+    # the site is 799 columns and 3890 rows of 20 m from the corner: grid point 16 down, 3 across
+    assert (float(row["sun_zenith"]), float(row["view_zenith"])) == (66.03, 2.3)
+    assert row["angle_problem"] == ""
 
 
 def test_a_cloudy_earlier_pass_is_not_used_and_its_bands_are_not_downloaded(tmp_path, band, capsys):
@@ -422,6 +456,7 @@ def test_an_earlier_square_already_fetched_is_used_again(tmp_path, band, clear, 
     assert service.l2a_searches == 4
     rows = squares_of(run_dir)
     assert rows[("2026-12-23", "31SGR")]["comparison"] == "no dark patch near the site"
+    assert rows[("2026-12-23", "31SGR")]["patch_file"] == ""  # no patch, no mask
     assert rows[("2026-12-21", "31SGR")]["compare_problem"] == "no earlier image of the same tile and orbit in the period"
 
 
