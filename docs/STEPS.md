@@ -298,6 +298,31 @@ committed straight to main. From step 4 on every step has its own branch and pul
   report does. With the metered rate this mass would mean an effective wind of about 1.5 m/s;
   whether that holds is for step 17, with the wind measured on site.
 
+## Step 15: the wind at a pass
+
+* Branch: `step-15-wind`
+* Why: a rate in tonnes per hour is the methane of a plume times the wind that carries it
+  away. Step 14 gives the methane; step 15 gives the wind, and step 16 joins them.
+* A probe on 28 December 2026 asked both services with the owner's key. The Climate Data
+  Store sent ERA5 for Ehrenberg on 19 October 2021 in 23 seconds: a 0.25 degree grid, hourly,
+  with the wind, the surface pressure and the version of each hour. At the nearest grid point
+  the wind at 18:00 was 2.86 m/s and at 19:00 2.71 m/s, from about 340 degrees. ECMWF's open
+  data server sent the newest forecast (12 UTC, eight hours old) but no longer held the runs of
+  four and five days before, so it is left to step 18 (D-071).
+* By hand from the probe: the wind at the pass, 18:14 UTC, about 2.82 m/s, with Varon et
+  al.'s effective wind of 0.33 times it plus 0.45, and the 190 kg patch of 138.6 m across, gives
+  about 6.8 t/h against the 7.36 t/h metered. One release does not make a method; step 17
+  tests it.
+* New `wind.py` and the command `fluxara-check wind <site>`: for each dark patch of the fetch
+  run a report would use, the ERA5 wind at the site at the pass, blended over the four grid
+  points and the two hours around it (D-067), marked calm below 2 m/s (D-068), with its version,
+  request, file and hash (D-069), in wind.csv of a new run folder.
+* The report gives the wind under each dark patch, names the wind run in its sources and
+  credits the Copernicus Climate Change Service (D-070). It works out no rate yet.
+* Tests use made up ERA5 files whose wind changes in a straight line with place and time, so
+  the blended wind is known exactly. Deliberate breaks of the time weights, the place weights,
+  the direction and the calm limit each fail a test.
+
 ## How a step is done
 
 1. A probe on the owner's Mac asks the real service, and its answers are kept.
