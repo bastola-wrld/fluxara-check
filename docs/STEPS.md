@@ -357,6 +357,14 @@ committed straight to main. From step 4 on every step has its own branch and pul
 * Tests work the rate out by hand, check the scene spread on noise of known size and every
   reason for no rate. Deliberate breaks of the effective wind, the size of the patch, the wind
   part, the patch kept out of the scene and the scene spread each fail a test.
+* Real data check on 29 December 2026, Ehrenberg on 19 October 2021 (metered 7.18 t/h, five
+  minute mean): wind run 20261229T084347Z took the wind at the tile's sensing time, 18:24:58 UTC,
+  and gave 2.80 m/s from 344 degrees, final ERA5; the request came back in 2 s. Report run
+  20261229T084350Z gave about 6.7 t/h, likely between 2.3 and 11.1 t/h (the wind 60, the formula
+  20, the table 10, the scene 12 percent). Written down before the run: 2.6 to 3.0 m/s, 6.3 to
+  7.2 t/h, the low end 1 to 3 and the high end 10 to 13 t/h, with 7.18 inside. All held. The
+  rate is 7 percent below the metered one, but with the on site wind it would be about 24
+  percent below, so step 17 must test the wind before this agreement means much.
 
 ## How a step is done
 
