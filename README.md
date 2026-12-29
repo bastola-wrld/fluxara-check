@@ -34,11 +34,14 @@ report. Do not show a report to a customer.
     uv run fluxara-check emit examples/sites.csv
     uv run fluxara-check s2 examples/sites.csv
     uv run fluxara-check fetch examples/sites.csv --newest
+    uv run fluxara-check wind demo-whole
     uv run fluxara-check report demo-whole
 
 `sites` checks the list and asks nobody. `emit` asks NASA's public search service, and `s2`
 asks the catalogue of the Copernicus Data Space. Both need the internet and no login.
 `fetch` downloads images and needs your Copernicus login in `.env` (see `.env.example`).
+`wind` asks the Copernicus Climate Data Store for the ERA5 wind at each dark patch of one site
+and needs your CDS key in `.env` as `CDSAPI_KEY`. `report` uses the newest wind run if there is one.
 For each site `emit` prints lines like these:
 
     demo-whole: 2025-09-01 to 2025-09-30, 30 days
@@ -209,6 +212,7 @@ with its line number and stops.
 | `src/fluxara_check/report.py` | Chooses the runs for a site and writes its one page report |
 | `src/fluxara_check/pictures.py` | Draws a compared square as a picture for the report |
 | `src/fluxara_check/methane.py` | Builds the table that turns a darkening into methane, reads a tile's angles, and looks up amounts |
+| `src/fluxara_check/wind.py` | Asks the Climate Data Store for ERA5 and works out the wind at a site at a pass |
 | `src/fluxara_check/geometry.py` | Search box around a site, distance from a site to an outline |
 | `src/fluxara_check/tables.py` | Writes sorted tables and their hashes |
 | `src/fluxara_check/runs.py` | Run folders and run records |

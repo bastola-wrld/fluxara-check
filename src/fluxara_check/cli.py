@@ -1,5 +1,6 @@
 """The command line: fluxara-check."""
 import argparse
+import importlib.metadata
 import pathlib
 import sys
 import time
@@ -10,7 +11,7 @@ import numpy
 import rasterio
 import requests
 
-from fluxara_check import __version__, mbmp, methane, pictures, report
+from fluxara_check import __version__, mbmp, methane, pictures, report, wind
 from fluxara_check.cdse import Copernicus, FetchError, LoginError, Patient, read_env
 from fluxara_check.coverage import check_emit_record, check_emit_scenes, check_s2_images
 from fluxara_check.emit import (
@@ -995,7 +996,10 @@ def run_report(site_id, out_dir, out, clock=utc_now):
         table, table_problem = None, str(error)
     height_m = report.site_record(emit[1], site_id).get("elevation_m")
     amounts = make_amounts(fetch, site_id, height_m if height_m is not None else 0.0, table, table_problem)
-    text = report.build_report(site_id, emit, fetch, started, code, skipped, found, amounts)
+    winds_run, wind_skipped = report.choose_wind(pathlib.Path(out_dir) / "runs", site_id, fetch)
+    skipped = skipped + wind_skipped
+    winds = report.read_winds(winds_run) if winds_run else {}
+    text = report.build_report(site_id, emit, fetch, started, code, skipped, found, amounts, winds, winds_run)
     run_dir = start_run(out_dir, started)
     path = run_dir / "report.md"
     path.write_text(text, encoding="utf-8")
@@ -1007,7 +1011,7 @@ def run_report(site_id, out_dir, out, clock=utc_now):
     page.write_text(report.to_html(text, {name: (run_dir / name).read_bytes() for name in drawn}), encoding="utf-8")
     inputs = [
         {"run": run_dir_in.name, "command": record["command"], "commit": record["code"]["commit"], "tables": record["tables"]}
-        for run_dir_in, record in (emit, fetch)
+        for run_dir_in, record in (emit, fetch) + ((winds_run,) if winds_run else ())
     ]
     write_run_record(run_dir, {
         "tool": "fluxara-check",
@@ -1031,10 +1035,134 @@ def run_report(site_id, out_dir, out, clock=utc_now):
     worked = sum(1 for facts, _ in amounts.values() if facts)
     if amounts:
         print(f"Methane:    worked out for {worked} of {count_text(len(amounts), 'dark patch', 'dark patches')}", file=out)
-    print(f"Made from:  emit run {emit[0].name} and fetch run {fetch[0].name}", file=out)
+    if winds:
+        given = sum(1 for facts, _ in winds.values() if facts)
+        print(f"Wind:       given for {given} of {count_text(len(winds), 'dark patch', 'dark patches')}", file=out)
+    made_from = f"emit run {emit[0].name} and fetch run {fetch[0].name}"
+    if winds_run:
+        made_from = f"emit run {emit[0].name}, fetch run {fetch[0].name} and wind run {winds_run[0].name}"
+    print(f"Made from:  {made_from}", file=out)
     for name, command, why in skipped:
         print(f"Passed over {command} run {name}: {why}", file=out)
     print(f"Run record: {run_dir / 'run.json'}", file=out)
+
+
+WIND_COLUMNS = [
+    "site_id", "product_id", "sensed_at", "platform", "tile", "latitude", "longitude",
+    "u10_ms", "v10_ms", "speed_ms", "from_deg", "from_words", "calm", "surface_pressure_pa",
+    "source", "expver", "hours", "grid_points", "era5_files", "era5_sha256", "asked_at", "problem",
+]
+WIND_NOTE = (
+    "The wind is ERA5's 10 m wind (ECMWF, through the Copernicus Climate Data Store) at the four\n"
+    "grid points around the site, weighted by distance, between the two hours around the pass.\n"
+    "It is a weather model, not a measurement at the site. Below 2 m/s it is marked calm."
+)
+
+
+def package_version(name):
+    try:
+        return importlib.metadata.version(name)
+    except importlib.metadata.PackageNotFoundError:
+        return None
+
+
+def wind_row(client, site_id, latitude, longitude, row, folder, key):
+    """The ERA5 wind at the site at one pass, as a row of wind.csv. A failure is kept as the problem."""
+    found = dict.fromkeys(WIND_COLUMNS, "")
+    found.update({
+        "site_id": site_id, "product_id": row["product_id"], "sensed_at": row["sensed_at"], "platform": row["platform"],
+        "tile": row["tile"], "latitude": latitude, "longitude": longitude,
+    })
+    try:
+        moment = datetime.fromisoformat(row["sensed_at"])
+        fields, files = wind.fetch_era5(client, latitude, longitude, moment, folder)
+        at = wind.wind_at(fields, latitude, longitude, moment)
+    except Exception as error:  # noqa: BLE001 - the CDS client raises many kinds; each is kept, never the key
+        text = f"{type(error).__name__}: {error}"
+        found["problem"] = (text.replace(key, "[key]") if key else text)[:300]
+        return found
+    found.update({
+        "u10_ms": f"{at.u:.3f}", "v10_ms": f"{at.v:.3f}", "speed_ms": f"{at.speed:.3f}", "from_deg": f"{at.from_deg:.1f}",
+        "from_words": wind.compass(at.from_deg), "calm": "yes" if at.calm else "no",
+        "surface_pressure_pa": f"{at.surface_pressure_pa:.0f}", "source": at.version, "expver": ";".join(at.versions),
+        "hours": ";".join(hour.isoformat() for hour in at.hours),
+        "grid_points": ";".join(f"{lat:g} {lon:g} {weight:g}" for lat, lon, weight in at.points),
+        "era5_files": ";".join(item["file"].relative_to(folder.parents[2]).as_posix() for item in files),
+        "era5_sha256": ";".join(file_sha256(item["file"]) for item in files),
+        "asked_at": ";".join(item["asked_at"] for item in files),
+    })
+    return found
+
+
+def run_wind(site_id, out_dir, out, clock=utc_now, cds=None, env_path=".env"):
+    """
+    For each pass with a dark patch in the newest usable fetch run of a site, ask the CDS for
+    the ERA5 wind at the site at the pass, and keep it in wind.csv in a new run folder.
+    Returns 0, or 2 when the key is missing.
+    """
+    started = clock()
+    emit, fetch, skipped = report.choose_runs(pathlib.Path(out_dir) / "runs", site_id)
+    site = report.site_record(emit[1], site_id)
+    fetch_dir, fetch_record = fetch
+    rows = [row for row in report.compared_rows(report.site_squares(fetch_dir, fetch_record, site_id)) if row["comparison"] == report.COMPARED[0]]
+    key = read_env(env_path).get("CDSAPI_KEY", "").strip()
+    if rows and not key:
+        print("No CDSAPI_KEY in .env. Add the key of your CDS account there in an editor, never in a chat.", file=sys.stderr)
+        return 2
+    client = (cds or wind.cds_client)(key) if rows else None
+    run_dir = start_run(out_dir, started)
+    found = []
+    for number, row in enumerate(sorted(rows, key=lambda row: (row["sensed_at"], row["product_id"])), start=1):
+        folder = run_dir / "raw" / "era5" / f"pass_{number:03d}"
+        found.append(wind_row(client, site_id, site["latitude"], site["longitude"], row, folder, key))
+    table = run_dir / "wind.csv"
+    table_hash = write_table(found, WIND_COLUMNS, table, sort_by=["site_id", "sensed_at", "product_id"])
+    record_path = write_run_record(run_dir, {
+        "tool": "fluxara-check",
+        "command": "wind",
+        "code": code_version(),
+        "started_at": started.isoformat(),
+        "finished_at": clock().isoformat(),
+        "site_id": site_id,
+        "sites": [{"site_id": site_id, "latitude": site["latitude"], "longitude": site["longitude"]}],
+        "inputs": {
+            "emit": {"run": emit[0].name},
+            "fetch": {"run": fetch_dir.name, "squares_sha256": fetch_record["tables"]["squares"]["sha256"]},
+        },
+        "wind": {
+            "service": wind.CDS_URL,
+            "dataset": wind.DATASET,
+            "dataset_doi": wind.ERA5_DOI,
+            "paper": wind.ERA5_PAPER,
+            "variables": wind.VARIABLES,
+            "box_deg": wind.BOX_DEG,
+            "in_space": "the four grid points around the site, weighted by distance in latitude and longitude",
+            "in_time": "the two whole hours around the pass, weighted by time",
+            "blended": "the east and north parts of the wind, then speed and direction",
+            "calm_below_ms": wind.CALM_MS,
+            "versions": wind.VERSIONS,
+            "packages": {"cdsapi": package_version("cdsapi"), "netCDF4": package_version("netCDF4")},
+        },
+        "skipped_runs": [{"run": name, "command": command, "reason": why} for name, command, why in skipped],
+        "tables": {"wind": {"file": table.name, "sha256": table_hash, "rows": len(found)}},
+    })
+    print(f"{site_id}: {count_text(len(rows), 'dark patch', 'dark patches')} in fetch run {fetch_dir.name}", file=out)
+    for item in found:
+        if item["problem"]:
+            print(f"  {item['sensed_at'][:16]} {item['tile']}: no wind: {item['problem']}", file=out)
+        else:
+            calm = ", calm" if item["calm"] == "yes" else ""
+            print(
+                f"  {item['sensed_at'][:16]} {item['tile']}: {float(item['speed_ms']):.2f} m/s from {float(item['from_deg']):.0f}"
+                f" degrees ({item['from_words']}{calm}), {item['source']}",
+                file=out,
+            )
+    print(f"Wind table: {table}", file=out)
+    print(f"            sha256 {table_hash}", file=out)
+    print(f"Run record: {record_path}", file=out)
+    print(file=out)
+    print(WIND_NOTE, file=out)
+    return 0
 
 
 def run_methane_table(paths, out_dir, out, clock=utc_now, hapi=None):
@@ -1059,7 +1187,7 @@ def run_methane_table(paths, out_dir, out, clock=utc_now, hapi=None):
     return 0 if passed else 1
 
 
-def main(argv=None, http=None, clock=utc_now, sleep=time.sleep, env_path=".env"):
+def main(argv=None, http=None, clock=utc_now, sleep=time.sleep, env_path=".env", cds=None):
     """
     Run the command line. Returns 0 when all went well, 2 when the input is wrong and 1
     when NASA or the Copernicus catalogue could not be reached.
@@ -1106,6 +1234,10 @@ def main(argv=None, http=None, clock=utc_now, sleep=time.sleep, env_path=".env")
     one_page.add_argument("site_id", help="the site, as written in the site list")
     one_page.add_argument("--out", default="data", help="folder that holds the runs (default data)")
 
+    winds = commands.add_parser("wind", help="ask the Climate Data Store for the ERA5 wind at each dark patch of one site")
+    winds.add_argument("site_id", help="the site, as written in the site list")
+    winds.add_argument("--out", default="data", help="folder that holds the runs (default data)")
+
     table = commands.add_parser(
         "methane-table", help="build the table that turns a darkening into methane, from HITRAN (needs hitran-api)"
     )
@@ -1123,6 +1255,8 @@ def main(argv=None, http=None, clock=utc_now, sleep=time.sleep, env_path=".env")
             run_report(args.site_id, args.out, sys.stdout, clock)
         elif args.command == "methane-table":
             return run_methane_table(args.product_metadata, args.out, sys.stdout, clock)
+        elif args.command == "wind":
+            return run_wind(args.site_id, args.out, sys.stdout, clock, cds, env_path)
         else:
             session = http if http is not None else requests.Session()
             if args.command == "emit":
@@ -1146,7 +1280,8 @@ def main(argv=None, http=None, clock=utc_now, sleep=time.sleep, env_path=".env")
         print(f"Cannot build the methane table: {error}", file=sys.stderr)
         return 2
     except report.ReportError as error:
-        print(f"Cannot write a report for {args.site_id}:", file=sys.stderr)
+        doing = "find the wind" if args.command == "wind" else "write a report"
+        print(f"Cannot {doing} for {args.site_id}:", file=sys.stderr)
         for problem in error.problems:
             print(problem, file=sys.stderr)
         return 2

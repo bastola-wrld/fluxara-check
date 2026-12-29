@@ -15,6 +15,7 @@ import pathlib
 import re
 from datetime import date, datetime, timedelta
 
+from fluxara_check import wind as weather
 from fluxara_check.judge import pass_verdict
 from fluxara_check.tables import file_sha256
 
@@ -162,6 +163,59 @@ def choose_runs(runs_dir, site_id):
             + skip_lines(skipped)
         )
     return emit, fetch, skipped
+
+
+def wind_problem(run_dir, record, site_id, fetch):
+    """Why a wind run cannot be used with this fetch run, or None."""
+    if record.get("site_id") not in (site_id,):
+        return "does not hold the site"
+    fetch_dir, fetch_record = fetch
+    used = (record.get("inputs") or {}).get("fetch") or {}
+    if used.get("run") not in (fetch_dir.name,):
+        return "does not hold the site"
+    if used.get("squares_sha256") not in (fetch_record["tables"]["squares"]["sha256"],):
+        return f"made from another version of fetch run {fetch_dir.name}"
+    return code_problem(record) or table_problem(run_dir, record.get("tables") or {"wind": {"file": "wind.csv", "sha256": ""}})
+
+
+def choose_wind(runs_dir, site_id, fetch):
+    """
+    The newest usable wind run made from the fetch run the report uses, or None, and every
+    such wind run passed over, with the reason. A report without a wind run is still made.
+    """
+    skipped = []
+    for run_dir, record in read_runs(runs_dir):
+        if record.get("command") not in ("wind",):
+            continue
+        problem = wind_problem(run_dir, record, site_id, fetch)
+        if problem == "does not hold the site":
+            continue
+        if problem:
+            skipped.append((run_dir.name, "wind", problem))
+            continue
+        return (run_dir, record), skipped
+    return None, skipped
+
+
+def read_winds(wind_run):
+    """By product id, (facts, None) for a pass with a wind, or (None, why there is none)."""
+    run_dir, record = wind_run
+    found = {}
+    for row in read_rows(run_dir / record["tables"]["wind"]["file"]):
+        if row["problem"]:
+            found[row["product_id"]] = (None, row["problem"])
+        else:
+            found[row["product_id"]] = ({
+                "speed_ms": float(row["speed_ms"]), "from_deg": float(row["from_deg"]),
+                "source": row["source"], "calm": row["calm"] == "yes", "hours": row["hours"],
+            }, None)
+    return found
+
+
+def wind_line(facts, problem):
+    if facts is None:
+        return f"  * No wind: {problem}."
+    return weather.wind_text(facts)
 
 
 def against_text(days):
@@ -317,11 +371,12 @@ def amount_text(facts, problem, height_given):
     return text
 
 
-def fetch_part(run_dir, record, site_id, plumes=(), looks=(), pictures=None, amounts=None, height_given=False):
+def fetch_part(run_dir, record, site_id, plumes=(), looks=(), pictures=None, amounts=None, height_given=False, winds=None):
     site = site_record(record, site_id)
     squares = site_squares(run_dir, record, site_id)
     pictures = pictures or {}
     amounts = amounts or {}
+    winds = winds or {}
     search = site["image_search"]
     lines = ["## Sentinel 2", ""]
     lines.append(
@@ -361,6 +416,8 @@ def fetch_part(run_dir, record, site_id, plumes=(), looks=(), pictures=None, amo
         if row["comparison"] == COMPARED[0]:
             if row["product_id"] in amounts:
                 lines.append(amount_text(*amounts[row["product_id"]], height_given))
+            if row["product_id"] in winds:
+                lines.append(wind_line(*winds[row["product_id"]]))
             lines.append(check_text(row, squares, plumes, looks))
         if row["moved_patch_pixels"] and int(row["moved_patch_pixels"]):
             lines.append(
@@ -399,7 +456,7 @@ def fetch_part(run_dir, record, site_id, plumes=(), looks=(), pictures=None, amo
     return lines, squares
 
 
-def build_report(site_id, emit, fetch, made_at, code, skipped, pictures=None, amounts=None):
+def build_report(site_id, emit, fetch, made_at, code, skipped, pictures=None, amounts=None, winds=None, wind_run=None):
     emit_dir, emit_record = emit
     fetch_dir, fetch_record = fetch
     site = site_record(emit_record, site_id)
@@ -416,15 +473,26 @@ def build_report(site_id, emit, fetch, made_at, code, skipped, pictures=None, am
     emit_lines, plumes, looks = emit_part(emit_dir, emit_record, site_id)
     amounts = amounts or {}
     height_given = site.get("elevation_m") is not None
-    fetch_lines, squares = fetch_part(fetch_dir, fetch_record, site_id, plumes, looks, pictures, amounts, height_given)
+    winds = winds or {}
+    fetch_lines, squares = fetch_part(fetch_dir, fetch_record, site_id, plumes, looks, pictures, amounts, height_given, winds)
+    wind_given = any(facts for facts, _ in winds.values())
     lines += emit_lines + [""] + fetch_lines
     place = lines.index("## The site")
     lines[place:place] = summary_part(squares, plumes, looks) + [""]
     settings = fetch_record["fetch"]
     lines += ["", "## What this report does not show", ""]
+    if wind_given:
+        lines += [
+            "* No rate. An amount of methane is given only under a dark patch, as the gas that would make",
+            "  that darkening at the moment of the pass. The wind at the pass is given from a weather model,",
+            "  but no rate in tonnes per hour is worked out from it yet.",
+        ]
+    else:
+        lines += [
+            "* No rate. An amount of methane is given only under a dark patch, as the gas that would make",
+            "  that darkening at the moment of the pass. Tonnes per hour need the wind, which is not used yet.",
+        ]
     lines += [
-        "* No rate. An amount of methane is given only under a dark patch, as the gas that would make",
-        "  that darkening at the moment of the pass. Tonnes per hour need the wind, which is not used yet.",
         "* No source. The report names no company and no piece of equipment.",
         (
             f"* No small plume: a dark patch needs {settings['smallest_patch_pixels']} or more pixels of 20 m,"
@@ -469,9 +537,24 @@ def build_report(site_id, emit, fetch, made_at, code, skipped, pictures=None, am
             f"* Amounts of methane from a table built after Varon et al. 2021 ({VARON_DOI}) with HITRAN lines"
             " read through HAPI (Kochanov et al. 2016, doi:10.1016/j.jqsrt.2016.03.005)."
         )
+    if wind_given:
+        wind_dir, wind_record = wind_run
+        hours = sorted({hour[:4] for facts, _ in winds.values() if facts for hour in facts["hours"].split(";")})
+        lines.append(
+            f"* Wind run {wind_dir.name}, commit {wind_record['code']['commit'][:7]}: wind.csv sha256"
+            f" {wind_record['tables']['wind']['sha256'][:16]}"
+        )
+        lines.append(
+            f"* Wind from ERA5 hourly data on single levels of the Copernicus Climate Change Service, {weather.ERA5_DOI}"
+            f" ({weather.ERA5_PAPER})."
+        )
+        lines.append(f"* Contains modified Copernicus Climate Change Service information {', '.join(hours)}.")
     if years:
         lines.append(f"* Contains modified Copernicus Sentinel data {', '.join(years)}.")
-    lines.append("* Neither the European Union nor NASA has reviewed or endorsed this report.")
+    if wind_given:
+        lines.append("* Neither the European Union, ECMWF nor NASA has reviewed or endorsed this report.")
+    else:
+        lines.append("* Neither the European Union nor NASA has reviewed or endorsed this report.")
     if skipped:
         lines += ["", "Runs passed over:", ""]
         lines += [f"* {command} run {name}: {why}" for name, command, why in skipped]
