@@ -322,6 +322,14 @@ committed straight to main. From step 4 on every step has its own branch and pul
 * Tests use made up ERA5 files whose wind changes in a straight line with place and time, so
   the blended wind is known exactly. Deliberate breaks of the time weights, the place weights,
   the direction and the calm limit each fail a test.
+* Real data check on 29 December 2026, Ehrenberg on 19 October 2021 (metered 7.36 t/h): wind run
+  20261228T203039Z gave 2.82 m/s from 344 degrees, north-northwest, from final ERA5 (expver 0001
+  for both hours), with a surface pressure of 99020 Pa. Written down before the run: 2.0 to 3.5
+  m/s from 320 to 360 degrees. The report gives it under the dark patch and credits the Copernicus
+  Climate Change Service. The Climate Data Store kept this new request in its queue overnight, so
+  a new request can wait hours. By hand, with the 190 kg of step 14 and Varon et al.'s effective
+  wind, this gives about 6.8 t/h, 7.5 percent below the metered rate; step 16 builds the rate and
+  step 17 tests it.
 
 ## How a step is done
 
