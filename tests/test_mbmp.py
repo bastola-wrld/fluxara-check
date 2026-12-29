@@ -58,7 +58,7 @@ def test_a_patch_just_inside_500_m_counts_and_one_further_out_does_not():
 
 
 def test_a_patch_between_2_and_3_times_the_noise_counts():
-    # The release of 7.36 t/h of 19 Oct 2021 lay mostly between 2 and 4 times the noise.
+    # The release of 7.18 t/h of 19 Oct 2021 lay mostly between 2 and 4 times the noise.
     target = with_patch(ground(1), 95, 95, size=10, loss=0.055)
     facts = mbmp.compare(target, ground(2), SITE, SITE)
     assert facts["comparison"] == "dark patch near the site"
@@ -252,7 +252,7 @@ def test_a_patch_is_found_against_the_middle_value_of_three_earlier_passes():
 
 
 def test_an_earlier_pass_with_a_plume_of_its_own_is_outvoted_by_the_other_two():
-    # The real case of 29 Oct 2021: its newest earlier pass, 19 Oct, held the release of 7.36 t/h.
+    # The real case of 29 Oct 2021: its newest earlier pass, 19 Oct, held the release of 7.18 t/h.
     plume_day = with_patch(ground(2), 98, 98)
     alone = mbmp.compare(ground(1), plume_day, SITE, SITE)
     assert alone["bright_patch_pixels"] >= 30  # the old plume shows as bright ground at the site
@@ -297,7 +297,7 @@ def test_a_dark_patch_where_band_11_moved_too_does_not_count():
 
 
 def test_a_dark_patch_where_band_11_stayed_counts_and_says_how_little_it_moved():
-    # The release of 7.36 t/h of 19 Oct 2021: band 11 under it moved by 0.35 times its noise.
+    # The release of 7.18 t/h of 19 Oct 2021: band 11 under it moved by 0.35 times its noise.
     target = with_patch(ground(1), 98, 98)
     target["b11"][98:106, 98:106] *= 1.007
     target["b12"][98:106, 98:106] *= 1.007

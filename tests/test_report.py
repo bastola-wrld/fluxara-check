@@ -198,7 +198,7 @@ def test_the_report_of_the_real_runs(runs):
         "* 2025-09-28 14SKA against 2025-09-23: no dark patch near the site (noise 0.0166, biggest bright patch 6 pixels)",
         "* 2025-09-28 13SGR against 2025-09-23: no dark patch near the site (noise 0.0166, biggest bright patch 10 pixels)",
         "* No small plume: a dark patch needs 30 or more pixels of 20 m, within 0.5 km of the site.",
-        "  this comparison found the release of 7.36 t/h and none of the releases of 5.09, 3.52, 1.67",
+        "  this comparison found the release of 7.18 t/h and none of the releases of 5.02, 3.49, 1.68",
         "* EMIT run 20261223T193628Z, commit 61669ba: emit_plumes.csv sha256 "
         + json.loads((runs / "20261223T193628Z" / "run.json").read_text())["tables"]["plumes"]["sha256"][:16]
         + ", emit_looks.csv sha256 "
@@ -352,7 +352,7 @@ def test_the_newest_usable_runs_are_taken_and_every_newer_one_passed_over_is_nam
         ("20261223T200400Z", "fetch", "s2_squares.csv was changed after the run"),
         ("20261223T200358Z", "fetch", "made by code older than D-056, which let one cloudy earlier pass stop clear passes being compared"),
         ("20261223T200355Z", "fetch", "made by code older than step 10, whose limits counted false patches at a second test site"),
-        ("20261223T200350Z", "fetch", "made by code older than step 9, whose limits missed a known release of 7.36 t/h"),
+        ("20261223T200350Z", "fetch", "made by code older than step 9, whose limits missed a known release of 7.18 t/h"),
         ("20261223T200300Z", "fetch", "made by code older than the finished step 7"),
         ("20261223T200200Z", "fetch", "2 images of the site could not be fetched"),
         ("20261223T200100Z", "fetch", "made from code changed since commit d2dff21"),
@@ -664,7 +664,8 @@ def patch_on_disk(runs, settings=None, elevation=None, **changes):
     site = dict(EMIT_SITE, elevation_m=elevation)
     make_emit(runs, "20261223T193628Z", plumes=(), site=site)
     row = copy.deepcopy(SQUARES[0])
-    row.update({"sensed_at": "2025-09-22T17:21:31.025000+00:00", "product_id": "S2C_EARLIER_T13SGR",
+    row.update({"sensed_at": "2025-09-22T17:21:31.025000+00:00", "seen_at": "2025-09-22T17:35:22.745752+00:00",
+                "product_id": "S2C_EARLIER_T13SGR",
                 "comparison": "dark patch near the site", "patch_pixels": "120", "patch_distance_m": "0",
                 "patch_strength": "-0.05", "b12_file": "site_0001/earlier_B12.tif",
                 "mbmp_file": "site_0001/earlier_MBMP.tif", "patch_file": "site_0001/earlier_PATCH.tif",

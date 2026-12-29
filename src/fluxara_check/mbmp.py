@@ -42,13 +42,14 @@ B11_SIGMAS = 3.0
 # bright patch made by the same rule turned round shows what the ground alone makes that day.
 # Checked on 23 Dec 2026 against the Stanford controlled releases of 2021 near Ehrenberg,
 # Arizona (Sherwin et al. 2023, doi:10.1038/s41598-023-30761-2), 18 pairs of passes:
-# * the release of 7.36 t/h of 19 Oct 2021 made dark patches of 42 and 35 pixels within 500 m
+# * the release of 7.18 t/h of 19 Oct 2021 made dark patches of 42 and 35 pixels within 500 m
 #   against two clean passes, but at 3 times the noise only 22 and 18, under 30;
 # * on 8 pairs of passes before the releases the biggest dark patch within 500 m had 9 pixels,
 #   while within 1 km fields made two of 181 and 116 pixels that the old rule counted;
 # * bright patches anywhere in the square reached 3288 pixels in changed fields and would have
 #   hidden the release of 19 Oct against 9 Oct, while within 500 m they had at most 5 pixels.
-# Releases of 5.09, 3.52, 1.67 and 1.38 t/h made no patch of 30 pixels.
+# Releases of 5.02, 3.49, 1.68 and 1.39 t/h made no patch of 30 pixels. The rates are the five
+# minute means of Sherwin et al.'s data (D-072).
 SMALLEST_PATCH = 30
 NEAR_M = 500.0
 PIXEL_M = 20.0
@@ -57,7 +58,7 @@ PIXEL_M = 20.0
 # 23 Dec 2026, at the Stanford site of 2022 near Casa Grande, Arizona (Sherwin et al. 2024,
 # doi:10.5194/amt-17-765-2024), where the limits above were not set, 3 of 22 compared passes
 # had a dark patch of 49 to 117 pixels near the site, two of them before any release. Band 11
-# under them moved by 1.16, 1.43 and 1.44 times its noise; under the release of 7.36 t/h of
+# under them moved by 1.16, 1.43 and 1.44 times its noise; under the release of 7.18 t/h of
 # 19 Oct 2021 at Ehrenberg it moved by 0.35 times. Both sites have now set limits.
 B11_PATCH_NOISES = 1.0
 # Scene classes for cloud shadow, medium and high cloud and thin cirrus. Pixels within

@@ -11,7 +11,7 @@ import numpy
 import rasterio
 import requests
 
-from fluxara_check import __version__, mbmp, methane, pictures, report, wind
+from fluxara_check import __version__, mbmp, methane, pictures, rate, report, wind
 from fluxara_check.cdse import Copernicus, FetchError, LoginError, Patient, read_env
 from fluxara_check.coverage import check_emit_record, check_emit_scenes, check_s2_images
 from fluxara_check.emit import (
@@ -213,7 +213,7 @@ MOST_REFERENCE_TRIES = 6
 # 18 Nov, which were then not compared.
 # A pass is compared with the middle value of up to this many usable earlier passes of the same
 # tile and orbit (D-052). On 23 Dec 2026, over the Stanford test site, the newest earlier pass of
-# 29 Oct 2021 was 19 Oct, the day of the release of 7.36 t/h: against it alone the old plume
+# 29 Oct 2021 was 19 Oct, the day of the release of 7.18 t/h: against it alone the old plume
 # showed as a bright patch of 28 pixels at the site, against the middle of three as 4.
 MEDIAN_OF = 3
 CAN_FAIL = (FetchError, requests.RequestException, rasterio.errors.RasterioError, ElementTree.ParseError, ValueError)
@@ -940,13 +940,15 @@ def patch_amount(fetch_dir, row, height_m, table):
     mask = pictures.read_band(fetch_dir / "squares" / row["patch_file"]) > 0
     if not mask.any():
         raise ValueError("the mask of the patch is empty")
-    amounts = methane.methane_amount(comparison[mask], row["platform"], height_m, amf, table)
+    grid = methane.methane_amount(comparison, row["platform"], height_m, amf, table)
+    amounts = grid[mask]
     outside = int(numpy.isnan(amounts).sum())
     if outside == amounts.size:
         raise ValueError(
             f"no pixel of the patch is inside the table (air mass factor {amf:.2f}, ground {height_m:g} m,"
             " or darker than 10 mol/m2)"
         )
+    scene_kg, scene_samples = rate.scene_spread(grid, mask)
     return {
         "kg": float(numpy.nansum(methane.pixel_kg(amounts))),
         "pixels": int(amounts.size),
@@ -956,6 +958,8 @@ def patch_amount(fetch_dir, row, height_m, table):
         "view_zenith": view,
         "air_mass": amf,
         "platform": row["platform"],
+        "scene_kg": scene_kg,
+        "scene_samples": scene_samples,
     }
 
 
@@ -980,6 +984,31 @@ def make_amounts(fetch, site_id, height_m, table, table_problem):
     return found
 
 
+def make_rates(amounts, winds, wind_run_made):
+    """
+    For each dark patch, the rate that would explain it (D-073, D-074), or why there is none
+    (D-075). Returns, by product id, (facts, None) or (None, the reason).
+    """
+    found = {}
+    for product_id, (amount, _) in amounts.items():
+        wind_facts, _why = winds.get(product_id, (None, None))
+        if amount is None:
+            found[product_id] = (None, "there is no amount of methane")
+        elif not wind_run_made:
+            found[product_id] = (None, "no wind run was made from this fetch run (fluxara-check wind)")
+        elif wind_facts is None:
+            found[product_id] = (None, "there is no wind for this pass")
+        elif wind_facts["calm"]:
+            found[product_id] = (None, f"the wind is below {wind.CALM_MS:g} m/s, too calm and too uncertain")
+        else:
+            try:
+                found[product_id] = (rate.work_out(amount["kg"], amount["pixels"] - amount["outside_pixels"],
+                                                   wind_facts["speed_ms"], amount.get("scene_kg")), None)
+            except ValueError as error:
+                found[product_id] = (None, str(error))
+    return found
+
+
 def run_report(site_id, out_dir, out, clock=utc_now):
     """
     Write report.md for one site in a new run folder, from the newest usable emit and fetch
@@ -999,7 +1028,8 @@ def run_report(site_id, out_dir, out, clock=utc_now):
     winds_run, wind_skipped = report.choose_wind(pathlib.Path(out_dir) / "runs", site_id, fetch)
     skipped = skipped + wind_skipped
     winds = report.read_winds(winds_run) if winds_run else {}
-    text = report.build_report(site_id, emit, fetch, started, code, skipped, found, amounts, winds, winds_run)
+    rates = make_rates(amounts, winds, winds_run is not None)
+    text = report.build_report(site_id, emit, fetch, started, code, skipped, found, amounts, winds, winds_run, rates)
     run_dir = start_run(out_dir, started)
     path = run_dir / "report.md"
     path.write_text(text, encoding="utf-8")
@@ -1029,6 +1059,14 @@ def run_report(site_id, out_dir, out, clock=utc_now):
             {"file": str(table_dir / "methane_table.npz"), "sha256": file_sha256(table_dir / "methane_table.npz")}
             if table is not None else None
         ),
+        "rate": {
+            "method": "Q = 3600 kg Ueff / L, L the square root of the patch area (Varon et al. 2018, Eq. 8 and 11)",
+            "effective_wind": f"Ueff = {rate.ALPHA} U10 + {rate.BETA_MS} m/s (Varon et al. 2021, Eq. 8)",
+            "wind_error_ms": rate.WIND_ERROR_MS,
+            "formula_error": rate.MODEL_ERROR,
+            "table_error": rate.TABLE_ERROR,
+            "calm_below_ms": wind.CALM_MS,
+        },
     })
     print(f"Report:     {path}", file=out)
     print(f"Page:       {page} ({count_text(len(drawn), 'picture')})", file=out)
@@ -1038,6 +1076,9 @@ def run_report(site_id, out_dir, out, clock=utc_now):
     if winds:
         given = sum(1 for facts, _ in winds.values() if facts)
         print(f"Wind:       given for {given} of {count_text(len(winds), 'dark patch', 'dark patches')}", file=out)
+    if rates:
+        made = sum(1 for facts, _ in rates.values() if facts)
+        print(f"Rate:       worked out for {made} of {count_text(len(rates), 'dark patch', 'dark patches')}", file=out)
     made_from = f"emit run {emit[0].name} and fetch run {fetch[0].name}"
     if winds_run:
         made_from = f"emit run {emit[0].name}, fetch run {fetch[0].name} and wind run {winds_run[0].name}"
@@ -1048,7 +1089,7 @@ def run_report(site_id, out_dir, out, clock=utc_now):
 
 
 WIND_COLUMNS = [
-    "site_id", "product_id", "sensed_at", "platform", "tile", "latitude", "longitude",
+    "site_id", "product_id", "sensed_at", "seen_at", "wind_moment", "platform", "tile", "latitude", "longitude",
     "u10_ms", "v10_ms", "speed_ms", "from_deg", "from_words", "calm", "surface_pressure_pa",
     "source", "expver", "hours", "grid_points", "era5_files", "era5_sha256", "asked_at", "problem",
 ]
@@ -1066,16 +1107,19 @@ def package_version(name):
         return None
 
 
-def wind_row(client, site_id, latitude, longitude, row, folder, key):
+def wind_row(client, site_id, latitude, longitude, row, folder, key, say=None):
     """The ERA5 wind at the site at one pass, as a row of wind.csv. A failure is kept as the problem."""
     found = dict.fromkeys(WIND_COLUMNS, "")
     found.update({
         "site_id": site_id, "product_id": row["product_id"], "sensed_at": row["sensed_at"], "platform": row["platform"],
-        "tile": row["tile"], "latitude": latitude, "longitude": longitude,
+        "tile": row["tile"], "latitude": latitude, "longitude": longitude, "seen_at": row.get("seen_at", ""),
     })
     try:
-        moment = datetime.fromisoformat(row["sensed_at"])
-        fields, files = wind.fetch_era5(client, latitude, longitude, moment, folder)
+        # The tile's own sensing time, the moment the satellite saw the site, not the start of
+        # the recording (D-076). On 19 Oct 2021 at Ehrenberg they were 18:24 and 18:14 UTC.
+        moment = datetime.fromisoformat(row.get("seen_at") or row["sensed_at"])
+        found["wind_moment"] = moment.isoformat()
+        fields, files = wind.fetch_era5(client, latitude, longitude, moment, folder, say)
         at = wind.wind_at(fields, latitude, longitude, moment)
     except Exception as error:  # noqa: BLE001 - the CDS client raises many kinds; each is kept, never the key
         text = f"{type(error).__name__}: {error}"
@@ -1111,10 +1155,16 @@ def run_wind(site_id, out_dir, out, clock=utc_now, cds=None, env_path=".env"):
         return 2
     client = (cds or wind.cds_client)(key) if rows else None
     run_dir = start_run(out_dir, started)
+    print(f"{site_id}: {count_text(len(rows), 'dark patch', 'dark patches')} in fetch run {fetch_dir.name}", file=out, flush=True)
+
+    def say(text):
+        print(text, file=out, flush=True)
+
     found = []
     for number, row in enumerate(sorted(rows, key=lambda row: (row["sensed_at"], row["product_id"])), start=1):
         folder = run_dir / "raw" / "era5" / f"pass_{number:03d}"
-        found.append(wind_row(client, site_id, site["latitude"], site["longitude"], row, folder, key))
+        say(f"  {row['sensed_at'][:16]} {row['tile']}:")
+        found.append(wind_row(client, site_id, site["latitude"], site["longitude"], row, folder, key, say))
     table = run_dir / "wind.csv"
     table_hash = write_table(found, WIND_COLUMNS, table, sort_by=["site_id", "sensed_at", "product_id"])
     record_path = write_run_record(run_dir, {
@@ -1146,7 +1196,7 @@ def run_wind(site_id, out_dir, out, clock=utc_now, cds=None, env_path=".env"):
         "skipped_runs": [{"run": name, "command": command, "reason": why} for name, command, why in skipped],
         "tables": {"wind": {"file": table.name, "sha256": table_hash, "rows": len(found)}},
     })
-    print(f"{site_id}: {count_text(len(rows), 'dark patch', 'dark patches')} in fetch run {fetch_dir.name}", file=out)
+    print("Winds:", file=out)
     for item in found:
         if item["problem"]:
             print(f"  {item['sensed_at'][:16]} {item['tile']}: no wind: {item['problem']}", file=out)
