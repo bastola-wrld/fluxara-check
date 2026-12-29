@@ -41,7 +41,8 @@ report. Do not show a report to a customer.
 asks the catalogue of the Copernicus Data Space. Both need the internet and no login.
 `fetch` downloads images and needs your Copernicus login in `.env` (see `.env.example`).
 `wind` asks the Copernicus Climate Data Store for the ERA5 wind at each dark patch of one site
-and needs your CDS key in `.env` as `CDSAPI_KEY`. `report` uses the newest wind run if there is one.
+and needs your CDS key in `.env` as `CDSAPI_KEY`. `report` uses the newest wind run if there is one,
+and then gives a rate in tonnes per hour with its range under each dark patch.
 For each site `emit` prints lines like these:
 
     demo-whole: 2025-09-01 to 2025-09-30, 30 days
@@ -150,7 +151,8 @@ What `fetch` says:
   over.
 * A dark patch is an observation. Methane makes one and so can other things. A comparison
   with no dark patch does not mean there was no gas. On the Stanford controlled releases of
-  2021 the comparison found a release of 7.36 t/h and none of 5.09 t/h or less.
+  2021 the comparison found a release of 7.18 t/h and none of 5.02 t/h or less (five minute
+  means of the metered rate).
 * A hot spot is a pixel where band 12 is above band 11 and more than twice as bright as the
   ground, as a flame can be. Hot spots and 100 m around them are left out of the comparison
   and counted.
@@ -213,6 +215,7 @@ with its line number and stops.
 | `src/fluxara_check/pictures.py` | Draws a compared square as a picture for the report |
 | `src/fluxara_check/methane.py` | Builds the table that turns a darkening into methane, reads a tile's angles, and looks up amounts |
 | `src/fluxara_check/wind.py` | Asks the Climate Data Store for ERA5 and works out the wind at a site at a pass |
+| `src/fluxara_check/rate.py` | Works out the rate that would explain a dark patch, with its range |
 | `src/fluxara_check/geometry.py` | Search box around a site, distance from a site to an outline |
 | `src/fluxara_check/tables.py` | Writes sorted tables and their hashes |
 | `src/fluxara_check/runs.py` | Run folders and run records |

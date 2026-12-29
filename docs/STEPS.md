@@ -331,6 +331,41 @@ committed straight to main. From step 4 on every step has its own branch and pul
   wind, this gives about 6.8 t/h, 7.5 percent below the metered rate; step 16 builds the rate and
   step 17 tests it.
 
+## Step 16: the rate
+
+* Branch: `step-16-rate`
+* Why: a buyer asks how much, in tonnes per hour. Step 14 gave the methane under a patch and
+  step 15 the wind; step 16 joins them with Varon et al.'s method and says how sure it is.
+* Checked first on 29 December 2026, from the papers: Ueff = 0.33 U10 + 0.45 m/s is Varon et
+  al. 2021, Eq. 8; Q = IME x Ueff / L is their Eq. 7 and Varon et al. 2018, Eq. 8, with L the
+  square root of the mask's area (2018, Eq. 11). Their mask is not ours and their wind was
+  GEOS-FP, not ERA5 (D-073).
+* Also checked in Sherwin et al.'s own data: our metered rates were about one minute means; the
+  paper uses five minute means, so 19 October 2021 is 7.18 t/h, not 7.36 (D-072). The anemometer
+  on site gave 1.97 m/s for that pass (five minute mean), where ERA5 gave 2.82. With the on site
+  wind the 190 kg of step 14 would give about 5.4 t/h, 24 percent low, and the wind would be
+  under our calm limit. Step 15's close match came partly from ERA5's stronger wind. The Harvard
+  team, using Varon et al.'s method, was 43 percent low with model wind and 21 percent low with
+  the on site wind for the same pass.
+* New `rate.py`: the rate, and a one standard deviation range from the wind, the Ueff formula,
+  the methane table and the scene (D-074). No rate without an amount, a wind, or above 2 m/s
+  (D-075).
+* The wind is now taken at the tile's own sensing time (D-076), and `wind` prints a line before
+  each request and after each file (D-077).
+* The report gives the rate under each dark patch, with its range and parts, and says it is an
+  estimate from one picture and a weather model's wind.
+* Tests work the rate out by hand, check the scene spread on noise of known size and every
+  reason for no rate. Deliberate breaks of the effective wind, the size of the patch, the wind
+  part, the patch kept out of the scene and the scene spread each fail a test.
+* Real data check on 29 December 2026, Ehrenberg on 19 October 2021 (metered 7.18 t/h, five
+  minute mean): wind run 20261229T084347Z took the wind at the tile's sensing time, 18:24:58 UTC,
+  and gave 2.80 m/s from 344 degrees, final ERA5; the request came back in 2 s. Report run
+  20261229T084350Z gave about 6.7 t/h, likely between 2.3 and 11.1 t/h (the wind 60, the formula
+  20, the table 10, the scene 12 percent). Written down before the run: 2.6 to 3.0 m/s, 6.3 to
+  7.2 t/h, the low end 1 to 3 and the high end 10 to 13 t/h, with 7.18 inside. All held. The
+  rate is 7 percent below the metered one, but with the on site wind it would be about 24
+  percent below, so step 17 must test the wind before this agreement means much.
+
 ## How a step is done
 
 1. A probe on the owner's Mac asks the real service, and its answers are kept.

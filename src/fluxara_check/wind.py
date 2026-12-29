@@ -223,20 +223,28 @@ def cds_client(key):
     return cdsapi.Client(url=CDS_URL, key=key, quiet=True)
 
 
-def fetch_era5(client, latitude, longitude, moment, folder):
+def fetch_era5(client, latitude, longitude, moment, folder, say=None):
     """
     Download the ERA5 files for a pass into folder and read them. Returns the joined fields
-    and, for each file, its name, request and the time it was asked for.
+    and, for each file, its name, request and the time it was asked for. say, if given, is
+    told before each request and after each file, as a new request can wait hours (D-077).
     """
+    say = say or (lambda text: None)
     folder = pathlib.Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     files = []
     for day, request in requests_for(latitude, longitude, moment):
         target = folder / f"era5_{day:%Y%m%d}_{'_'.join(hour[:2] for hour in request['time'])}.nc"
         asked = datetime.now(UTC)
+        say(
+            f"    asking the Climate Data Store for {day:%Y-%m-%d} {' and '.join(request['time'])} UTC at"
+            f" {asked:%H:%M} UTC; a new request can wait in its queue for hours"
+        )
         client.retrieve(DATASET, request, str(target))
         if not target.is_file():
             raise WindError("the CDS answered but no file was saved")
+        waited = (datetime.now(UTC) - asked).total_seconds()
+        say(f"    got {target.name}, {target.stat().st_size} bytes, after {waited:.0f} s")
         files.append({"file": target, "request": request, "asked_at": asked.isoformat(timespec="seconds")})
     return join([read_era5(item["file"]) for item in files]), files
 

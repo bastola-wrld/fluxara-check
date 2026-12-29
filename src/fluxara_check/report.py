@@ -15,6 +15,7 @@ import pathlib
 import re
 from datetime import date, datetime, timedelta
 
+from fluxara_check import rate as rates_method
 from fluxara_check import wind as weather
 from fluxara_check.judge import pass_verdict
 from fluxara_check.tables import file_sha256
@@ -102,7 +103,7 @@ def fetch_problem(run_dir, record, site_id, site):
     if settings.get("smallest_patch_pixels", 0) < 30 or "squares" not in tables:
         return "made by code older than the finished step 7"
     if "median_of" not in settings:
-        return "made by code older than step 9, whose limits missed a known release of 7.36 t/h"
+        return "made by code older than step 9, whose limits missed a known release of 7.18 t/h"
     if "b11_patch_noises" not in settings:
         return "made by code older than step 10, whose limits counted false patches at a second test site"
     if "cloudy_references_passed_over" not in settings:
@@ -210,6 +211,12 @@ def read_winds(wind_run):
                 "source": row["source"], "calm": row["calm"] == "yes", "hours": row["hours"],
             }, None)
     return found
+
+
+def rate_line(facts, problem):
+    if facts is None:
+        return f"  * No rate: {problem}."
+    return rates_method.rate_text(facts)
 
 
 def wind_line(facts, problem):
@@ -371,12 +378,14 @@ def amount_text(facts, problem, height_given):
     return text
 
 
-def fetch_part(run_dir, record, site_id, plumes=(), looks=(), pictures=None, amounts=None, height_given=False, winds=None):
+def fetch_part(run_dir, record, site_id, plumes=(), looks=(), pictures=None, amounts=None, height_given=False, winds=None,
+               rates=None):
     site = site_record(record, site_id)
     squares = site_squares(run_dir, record, site_id)
     pictures = pictures or {}
     amounts = amounts or {}
     winds = winds or {}
+    rates = rates or {}
     search = site["image_search"]
     lines = ["## Sentinel 2", ""]
     lines.append(
@@ -418,6 +427,8 @@ def fetch_part(run_dir, record, site_id, plumes=(), looks=(), pictures=None, amo
                 lines.append(amount_text(*amounts[row["product_id"]], height_given))
             if row["product_id"] in winds:
                 lines.append(wind_line(*winds[row["product_id"]]))
+            if row["product_id"] in rates:
+                lines.append(rate_line(*rates[row["product_id"]]))
             lines.append(check_text(row, squares, plumes, looks))
         if row["moved_patch_pixels"] and int(row["moved_patch_pixels"]):
             lines.append(
@@ -456,7 +467,8 @@ def fetch_part(run_dir, record, site_id, plumes=(), looks=(), pictures=None, amo
     return lines, squares
 
 
-def build_report(site_id, emit, fetch, made_at, code, skipped, pictures=None, amounts=None, winds=None, wind_run=None):
+def build_report(site_id, emit, fetch, made_at, code, skipped, pictures=None, amounts=None, winds=None, wind_run=None,
+                 rates=None):
     emit_dir, emit_record = emit
     fetch_dir, fetch_record = fetch
     site = site_record(emit_record, site_id)
@@ -474,14 +486,26 @@ def build_report(site_id, emit, fetch, made_at, code, skipped, pictures=None, am
     amounts = amounts or {}
     height_given = site.get("elevation_m") is not None
     winds = winds or {}
-    fetch_lines, squares = fetch_part(fetch_dir, fetch_record, site_id, plumes, looks, pictures, amounts, height_given, winds)
+    rates = rates or {}
+    fetch_lines, squares = fetch_part(
+        fetch_dir, fetch_record, site_id, plumes, looks, pictures, amounts, height_given, winds, rates
+    )
     wind_given = any(facts for facts, _ in winds.values())
+    rate_given = any(facts for facts, _ in rates.values())
     lines += emit_lines + [""] + fetch_lines
     place = lines.index("## The site")
     lines[place:place] = summary_part(squares, plumes, looks) + [""]
     settings = fetch_record["fetch"]
     lines += ["", "## What this report does not show", ""]
-    if wind_given:
+    if rate_given:
+        lines += [
+            "* No measured rate. A rate is worked out from one picture, the methane under the patch and a",
+            "  weather model's wind, after Varon et al. 2021. It holds only if the patch is one steady plume",
+            "  from one place near the site. In the blind test of 2021 near Ehrenberg, Arizona, three in",
+            "  four estimates by all the satellites tested together were within half to one and a half times",
+            "  the metered rate (Sherwin et al. 2023).",
+        ]
+    elif wind_given:
         lines += [
             "* No rate. An amount of methane is given only under a dark patch, as the gas that would make",
             "  that darkening at the moment of the pass. The wind at the pass is given from a weather model,",
@@ -502,8 +526,8 @@ def build_report(site_id, emit, fetch, made_at, code, skipped, pictures=None, am
         "  about another day.",
         "* Small releases. On the controlled releases of Stanford University in October and",
         "  November 2021 near Ehrenberg, Arizona (Sherwin et al. 2023, doi:10.1038/s41598-023-30761-2),",
-        "  this comparison found the release of 7.36 t/h and none of the releases of 5.09, 3.52, 1.67",
-        "  and 1.38 t/h. A plume smaller than 7 t/h can be missed.",
+        "  this comparison found the release of 7.18 t/h and none of the releases of 5.02, 3.49, 1.68",
+        "  and 1.39 t/h (five minute means). A plume smaller than 7 t/h can be missed.",
         "* How often it is wrong at other sites. The limits were set at that site and at the Stanford",
         "  site of 2022 near Casa Grande, Arizona (Sherwin et al. 2024, doi:10.5194/amt-17-765-2024),",
         "  where no pass without a release that could be seen gave a dark patch. Unchanged, they were",
@@ -536,6 +560,13 @@ def build_report(site_id, emit, fetch, made_at, code, skipped, pictures=None, am
         lines.append(
             f"* Amounts of methane from a table built after Varon et al. 2021 ({VARON_DOI}) with HITRAN lines"
             " read through HAPI (Kochanov et al. 2016, doi:10.1016/j.jqsrt.2016.03.005)."
+        )
+    if rate_given:
+        lines.append(
+            "* Rates by the integrated mass enhancement of Varon et al. 2018 (doi:10.5194/amt-11-5673-2018) with"
+            f" the effective wind of Varon et al. 2021 ({VARON_DOI}); errors after Varon et al. 2018 and Gorrono"
+            " et al. 2023 (doi:10.5194/amt-16-89-2023); blind test numbers from Sherwin et al. 2023"
+            " (doi:10.1038/s41598-023-30761-2)."
         )
     if wind_given:
         wind_dir, wind_record = wind_run
